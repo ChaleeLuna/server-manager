@@ -181,17 +181,19 @@ shown_names() {
     {
         grep -rhoE 'ui_(menu|checklist) "[^"]+"' "$d" | sed -E 's/^ui_[a-z]+ "//; s/"$//'
         grep -rhoE 'register_module +[^ ]+ +"[^"]+"' "$d" | sed -E 's/.*"(.*)"/\1/'
-        grep -rhE '^[[:space:]]+[A-Za-z0-9_.@/:+-]+[[:space:]]+"[A-Za-z]' "$d" |
+        grep -rhE '^[[:space:]]+[A-Za-z0-9_.@/:+-]+[[:space:]]+"[A-Za-z]' "$d" | grep -vE '^[[:space:]]+(echo|printf|log)[[:space:]]' |
             sed -E 's/^[[:space:]]+[^[:space:]]+[[:space:]]+"([^"]*)".*/\1/; s/ - .*//'
         grep -rhoE '(audit|chk|back)=\(?[a-z]* ?"[A-Z][^"]*"' "$d" | sed -E 's/.*"([^"]*)"/\1/; s/ - .*//'
-    } | tr 'A-Z' 'a-z' | sort -u
+    } | sed -E 's/ \([^)]*\)$//' | tr 'A-Z' 'a-z' | sort -u          # "Failed services ($nf)" -> "failed services"
 }
 
 # stale_breadcrumbs <dir>  - "Menu > Item" references whose Item no screen shows
 stale_breadcrumbs() {
     local names line seg prev n ok
     names=$(shown_names "$1")
-    grep -rhoE '[A-Z][A-Za-z&() ]*( > [A-Za-z][A-Za-z0-9&()/ -]*)+' "$1" | sort -u |
+    { grep -rhoE '[A-Z][A-Za-z&() ]*( > [A-Za-z][A-Za-z0-9&()/, -]*)+' "$1"
+      # "use 'Item'" also names an item (as "Menu > Item")
+      grep -rhoE "[Uu]se '[A-Z][^']*'" "$1" | sed -E "s/^[Uu]se '(.*)'$/Menu > \\1/"; } | sort -u |
     while IFS= read -r line; do
         prev=""
         while IFS= read -r seg; do
@@ -200,7 +202,7 @@ stale_breadcrumbs() {
                 ok=""
                 while IFS= read -r n; do
                     [[ -z $n ]] && continue
-                    if [[ $seg == "$n"* || $n == "$seg"* ]]; then ok=1; break; fi
+                    if [[ $seg == "$n"* ]]; then ok=1; break; fi        # starts with a shown name
                 done <<<"$names"
                 [[ -n $ok ]] || echo "$line  -> '$seg'"
             fi
@@ -217,10 +219,13 @@ test_stale_breadcrumb_is_caught() {
     mkdir -p "$T/lib"
     printf '%s\n' 'c=$(UI_NOTAGS=1 ui_menu "Tools" "h" \' \
         '    a  "Open ports - what listens" ) || return' \
-        'echo "See: Tools > Open ports, then Tools > Closed doors."' >"$T/lib/m.sh"
+        'echo "See: Tools > Open ports, then Tools > Closed doors."' \
+        'echo "Or: Tools > Open. Or use '"'"'Open windows'"'"' instead."' >"$T/lib/m.sh"
     local out; out=$(stale_breadcrumbs "$T/lib")
     assert_contains "$out" "'closed doors'" "stale one found"
-    assert_eq 1 "$(grep -c . <<<"$out")" "only the stale one"
+    assert_contains "$out" "'open'" "a shorter name than the item is stale"
+    assert_contains "$out" "'open windows'" "a quoted stale name is found"
+    assert_eq 3 "$(grep -c . <<<"$out")" "only the stale ones"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

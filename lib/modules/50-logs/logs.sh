@@ -79,7 +79,7 @@ log_logins() {
 }
 
 log_service() {
-    has_journal || { ui_msg "Service log" "Needs systemd. Use 'Open any log file' instead."; return; }
+    has_journal || { ui_msg "Service log" "Needs systemd. Use 'Log files' instead."; return; }
     local items=() unit _a _b _c desc c
     while read -r unit _a _b _c desc; do
         [[ $unit == *.service ]] && items+=("${unit%.service}" "$desc")

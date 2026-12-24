@@ -68,7 +68,7 @@ sessions_page() {
                          print $1, $2, from, t}')
     (( ${#items[@]} )) || { ui_msg "Logged-in users" "Nobody is logged in right now."; return; }
     c=$(ui_menu "Logged-in users" "$(( ${#items[@]} / 2 )) session(s). Choose one to disconnect it, Esc = back.
-To stop everything a user runs: User Management > Access control > Kill." "${items[@]}") || return
+To stop everything a user runs: User Management > Access control > Kill sessions." "${items[@]}") || return
     [[ $c == "$mine" ]] && { ui_msg "Logged-in users" "That is your own session."; return; }
     ui_yesno "Disconnect" "Disconnect session $c now? Unsaved work in it is lost." || return
     pkill -KILL -t "$c" && log "OK   disconnected $c" && ui_msg "Logged-in users" "Session $c disconnected."

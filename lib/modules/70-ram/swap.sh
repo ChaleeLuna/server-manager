@@ -93,7 +93,7 @@ Now: $( (( sw )) && echo "$(human_kb "$sw") swap, $(human_kb $(( sw - $(swapfree
         case $c in
             status) swap_status ;;
             create)
-                [[ -e $SWAP_FILE ]] && { ui_msg "Swap" "$SWAP_FILE already exists - use Change size."; continue; }
+                [[ -e $SWAP_FILE ]] && { ui_msg "Swap" "$SWAP_FILE already exists - use Resize swap file."; continue; }
                 local mb; mb=$(_swap_pick_size) || continue
                 swap_create "$mb" && swap_offer_swappiness ;;
             resize)

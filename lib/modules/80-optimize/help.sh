@@ -238,7 +238,7 @@ WHEN THE SERVER IS SLOW
   CPU load high?     Monitor > Top processes -> which program?
   Memory full?       RAM Manager > Memory status, add swap.
   Disk full?         Disk Manager > Free disk space.
-  A site is down?    Monitor > Services > Failed -> read the logs.
+  A site is down?    Monitor > Services > Failed services.
 
 WHERE CHANGES ARE STORED
   Kernel settings  /etc/sysctl.d/90-server-manager-*.conf

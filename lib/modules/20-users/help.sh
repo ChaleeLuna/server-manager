@@ -151,7 +151,7 @@ WHICH ONE SHOULD I USE?
 IN SHORT
   Temporary stop .......... Ban  (undo: Unban)
   Stop remote access ...... Block SSH
-  Auto-stop on a date ..... Edit user > Account expiry
+  Auto-stop on a date ..... Edit user > Expiry date
   Gone forever ............ Delete user (with backup)
 EOF
 }
@@ -242,7 +242,7 @@ A SAFE SERVER IN 6 STEPS (do them in this order)
      Log in with it instead of root.
 
   2. An SSH key for that account
-     User Management > SSH keys > Add. Then test a new login:
+     User Management > SSH keys > Add a key. Then test a new login:
        ssh <you>@<server>
 
   3. Disable root
