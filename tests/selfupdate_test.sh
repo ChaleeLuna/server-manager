@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Tests for lib/modules/90-update/selfupdate.sh - run with tests/run.sh (Docker)
+# shellcheck disable=SC2030,SC2031
+source /src/tests/assert.sh
+
+# A copy of the tool in a folder whose path has a space; UI calls are recorded in $T/ui.log
+setup_env() {
+    T=$(mktemp -d)
+    BASE_DIR="$T/opt/server manager"
+    mkdir -p "$BASE_DIR"
+    tar -C /src --exclude=./.git --exclude=./.superpowers -cf - . | tar -C "$BASE_DIR" -xf -
+    # shellcheck disable=SC1091
+    source "$BASE_DIR/lib/core.sh"
+    STATE_DIR=$T/state LOG_FILE=$T/sm.log
+    mkdir -p "$STATE_DIR"
+    # shellcheck disable=SC1091
+    source "$BASE_DIR/lib/shared/system.sh"
+    # shellcheck disable=SC1091
+    source "$BASE_DIR/lib/modules/90-update/selfupdate.sh"
+    ui_msg()  { printf '%s\n%s\n' "$1" "$2" >>"$T/ui.log"; }
+    ui_text() { cat >>"$T/ui.log"; }
+    ui_info() { :; }
+    ui_yesno() { printf '%s\n%s\n' "$1" "$2" >>"$T/ui.log"; return "${ANSWER:-1}"; }
+    selfupdate_restart() { echo restarted >>"$T/ui.log"; }
+    touch "$T/ui.log"
+}
+
+# make_release <version> [core_version] [extra_setup_fn]  -> prints the tarball path
+make_release() {
+    local v="$1" cv="${2:-$1}" fn="${3:-}" top="ChaleeLuna-server-manager-abc1234"
+    local b="$T/build/$v-$RANDOM"
+    mkdir -p "$b/$top" "$T/rel"
+    cp -a "$BASE_DIR/." "$b/$top/"
+    sed -i "s/^VERSION=.*/VERSION=\"$cv\"/" "$b/$top/lib/core.sh"
+    [[ -n $fn ]] && "$fn" "$b/$top"
+    tar -C "$b" -czf "$T/rel/$v.tar.gz" "$top"
+    echo "$T/rel/$v.tar.gz"
+}
+
+# make_api <tag> <tarball_path> <notes, JSON-escaped>
+make_api() {
+    printf '{\n  "tag_name": "%s",\n  "published_at": "2026-12-30T08:00:00Z",\n  "tarball_url": "file://%s",\n  "body": "%s"\n}\n' \
+        "$1" "$2" "$3" >"$T/api.json"
+    export SERVER_MANAGER_RELEASE_API="file://$T/api.json"
+}
+
+# ---- Task 1: version, reading the release ------------------------------------------
+test_version_is_1_0_0() { assert_eq "1.0.0" "$VERSION" "VERSION"; }
+
+test_version_newer() {
+    assert_true  "1.10.0 > 1.9.0" version_newer 1.10.0 1.9.0
+    assert_true  "1.0.1 > 1.0.0"  version_newer 1.0.1 1.0.0
+    assert_false "1.0.0 = 1.0.0"  version_newer 1.0.0 1.0.0
+    assert_false "0.9.0 < 1.0.0"  version_newer 0.9.0 1.0.0
+}
+
+test_parse_release() {
+    release_parse <<'EOF'
+{
+  "tag_name": "v1.1.0",
+  "published_at": "2026-12-30T08:00:00Z",
+  "tarball_url": "https://api.github.com/repos/ChaleeLuna/server-manager/tarball/v1.1.0",
+  "body": "First line"
+}
+EOF
+    assert_eq "v1.1.0" "$REL_TAG" "tag"
+    assert_eq "1.1.0" "$REL_VERSION" "version"
+    assert_eq "https://api.github.com/repos/ChaleeLuna/server-manager/tarball/v1.1.0" "$REL_TARBALL" "tarball"
+    assert_eq "2026-12-30" "${REL_DATE:0:10}" "date"
+}
+
+test_parse_tag_without_v() {
+    release_parse <<<'{"tag_name": "1.2.0", "tarball_url": "x", "body": ""}'
+    assert_eq "1.2.0" "$REL_VERSION" "version"
+}
+
+test_parse_notes_unescaped() {
+    release_parse <<<'{"tag_name": "v1.1.0", "tarball_url": "x", "body": "Fix \"ssh\" port\r\nแก้บั๊ก\nC:\\path"}'
+    assert_eq 'Fix "ssh" port' "$(sed -n 1p <<<"$REL_NOTES")" "quotes + CRLF"
+    assert_eq 'แก้บั๊ก' "$(sed -n 2p <<<"$REL_NOTES")" "thai"
+    assert_eq 'C:\path' "$(sed -n 3p <<<"$REL_NOTES")" "backslash"
+}
+
+test_fetch_ok() {
+    make_api v1.1.0 /tmp/x.tar.gz "notes"
+    assert_true "fetch" release_fetch
+    assert_eq "1.1.0" "$REL_VERSION" "version"
+}
+
+test_fetch_not_found() {
+    printf '{"message": "Not Found", "documentation_url": "x"}' >"$T/api.json"
+    export SERVER_MANAGER_RELEASE_API="file://$T/api.json"
+    assert_false "fetch" release_fetch
+    assert_contains "$REL_ERROR" "No release has been published yet" "error"
+}
+
+test_fetch_rate_limit() {
+    printf '{"message": "API rate limit exceeded for 203.0.113.9."}' >"$T/api.json"
+    export SERVER_MANAGER_RELEASE_API="file://$T/api.json"
+    assert_false "fetch" release_fetch
+    assert_contains "$REL_ERROR" "API rate limit exceeded" "error"
+}
+
+test_fetch_offline() {
+    export SERVER_MANAGER_RELEASE_API="file:///nonexistent/api.json"
+    assert_false "fetch" release_fetch
+    assert_contains "$REL_ERROR" "Could not reach GitHub" "error"
+}
+
+run_tests "${1:-}"

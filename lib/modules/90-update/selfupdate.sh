@@ -1,0 +1,69 @@
+# shellcheck shell=bash
+# =============================================================================
+#  90-update/selfupdate.sh - update this tool from GitHub Releases
+#
+#  Installs are copied folders (no git). The latest release is read from the
+#  GitHub API, its tarball is unpacked next to the install folder and checked,
+#  then the folders are swapped with mv. The previous version is kept in
+#  <folder>.prev so the update can be undone.
+# =============================================================================
+
+SELFUPDATE_DEFAULT_API="https://api.github.com/repos/ChaleeLuna/server-manager/releases/latest"
+_su_api() { echo "${SERVER_MANAGER_RELEASE_API:-$SELFUPDATE_DEFAULT_API}"; }   # env override: tests
+
+# version_newer <a> <b>  -> 0 only if a > b   (1.10.0 > 1.9.0)
+version_newer() {
+    [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1) == "$1" ]]
+}
+
+# _rel_field <json> <key>  -> the raw (still escaped) string value of the first <key>
+_rel_field() {
+    local re='": *"([^"\\]|\\.)*"'
+    grep -oE "\"$2$re" <<<"$1" | head -n1 | sed -E "s/^\"$2\": *\"//; s/\"\$//"
+}
+
+# JSON string escapes -> text  (\\ first through a placeholder, so "\\n" stays "\n")
+_json_unescape() {
+    local s="$1"
+    s=${s//\\\\/$'\x01'}
+    s=${s//\\r\\n/$'\n'}
+    s=${s//\\n/$'\n'}
+    s=${s//\\r/}
+    s=${s//\\t/$'\t'}
+    s=${s//\\\"/\"}
+    s=${s//\\\//\/}
+    s=${s//$'\x01'/\\}
+    printf '%s' "$s"
+}
+
+# release_parse  (release JSON on stdin) -> REL_TAG REL_VERSION REL_TARBALL REL_DATE REL_NOTES
+release_parse() {
+    local json; json=$(cat)
+    REL_TAG=$(_rel_field "$json" tag_name)
+    [[ -n $REL_TAG ]] || return 1
+    REL_VERSION=${REL_TAG#v}
+    REL_TARBALL=$(_json_unescape "$(_rel_field "$json" tarball_url)")
+    REL_DATE=$(_rel_field "$json" published_at)
+    REL_NOTES=$(_json_unescape "$(_rel_field "$json" body)")
+    return 0
+}
+
+# release_fetch -> 0 with REL_* set, or 1 with REL_ERROR
+release_fetch() {
+    local json msg
+    REL_ERROR=""
+    if ! json=$(curl -sS --max-time 20 -H 'Accept: application/vnd.github+json' "$(_su_api)" 2>/dev/null) || [[ -z $json ]]; then
+        REL_ERROR="Could not reach GitHub (no internet?)."
+        return 1
+    fi
+    if ! grep -q '"tag_name"' <<<"$json"; then
+        msg=$(_json_unescape "$(_rel_field "$json" message)")
+        if [[ $msg == "Not Found" ]]; then REL_ERROR="No release has been published yet."
+        else REL_ERROR="GitHub answered: ${msg:-an unexpected reply}"; fi
+        return 1
+    fi
+    release_parse <<<"$json" || { REL_ERROR="GitHub answered: an unexpected reply"; return 1; }
+}
+
+# For the menu label (through `cached`): the latest released version, or nothing
+selfupdate_latest_version() { release_fetch && echo "$REL_VERSION"; }

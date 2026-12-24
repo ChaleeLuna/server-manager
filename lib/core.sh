@@ -4,7 +4,7 @@
 # =============================================================================
 
 APP="server-manager"
-VERSION="3.0"
+VERSION="1.0.0"
 LOG_FILE="/var/log/server-manager.log"
 STATE_DIR="/var/lib/server-manager"
 CONF_DIR="/etc/server-manager"     # settings (alerts, telegram) - root only
@@ -22,7 +22,7 @@ core_init() {
         command -v "$cmd" >/dev/null 2>&1 || { echo "Missing command: $cmd" >&2; return 1; }
     done
 
-    # versions before 3.0 kept their data in /var/lib/usermgr
+    # older versions kept their data in /var/lib/usermgr
     [[ -d /var/lib/usermgr && ! -e $STATE_DIR ]] && mv /var/lib/usermgr "$STATE_DIR"
     mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
     touch "$LOG_FILE" && chmod 600 "$LOG_FILE"
