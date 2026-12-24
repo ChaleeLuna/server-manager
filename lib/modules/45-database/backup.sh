@@ -22,7 +22,7 @@ db_backup_one() {
     tmp="$DB_BACKUP_DIR/.${d}_$stamp.tmp" out="$DB_BACKUP_DIR/${d}_$stamp.dump"
     if docker exec "$DB_CT" pg_dump -U postgres -Fc "$d" >"$tmp" 2>/dev/null \
        && [[ -s $tmp ]] \
-       && docker exec -i "$DB_CT" pg_restore --list <"$tmp" >/dev/null 2>&1; then
+       && docker exec -i "$DB_CT" pg_restore -f /dev/null <"$tmp" >/dev/null 2>&1; then   # reads it all
         chmod 600 "$tmp"; mv -f "$tmp" "$out"
         log "database: backup $d -> $out"
         printf '%s\n' "$out"; return 0
@@ -46,13 +46,16 @@ _db_trim_roles() {
 }
 
 # db_backup_run [db]  - back up every database (or one); 0 only when all is well
-db_backup_run() {
+# db_with_lock <cmd...>  - one backup / restore / delete at a time; 2 = another one runs
+db_with_lock() {
     mkdir -p "$STATE_DIR"
     (
-        flock -n 9 || { _db_say "Backup" "A backup is running - try again later."; exit 1; }
-        _db_backup_locked "$@"
+        flock -n 9 || { _db_say "Database" "A backup is running (or a restore) - try again later."; exit 2; }
+        "$@"
     ) 9>>"$STATE_DIR/db-backup.lock"
 }
+
+db_backup_run() { db_with_lock _db_backup_locked "$@"; }
 
 _db_backup_locked() {
     local dbs d f stamp need free ok=() bad=() files=() size drive="not set up" msg rc=0
@@ -64,10 +67,10 @@ _db_backup_locked() {
     if [[ -n ${1:-} ]]; then dbs=$1
     else dbs=$(db_list_dbs 2>/dev/null) || { _db_fail_run "could not list the databases"; return 1; }; fi
 
-    need=$(db_sql 2>/dev/null <<<"SELECT sum(pg_database_size(datname)) FROM pg_database WHERE NOT datistemplate;")
+    need=$(_db_need_bytes $dbs)
     free=$(df -PB1 "$DB_BACKUP_DIR" | awk 'NR == 2 {print $4}')
     if [[ $need =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] && (( need > free )); then
-        msg="not enough free disk on $DB_BACKUP_DIR ($(( free / 1048576 )) MB free, databases $(( need / 1048576 )) MB)"
+        msg="not enough free disk on $DB_BACKUP_DIR ($(( free / 1048576 )) MB free, backup needs about $(( need / 1048576 )) MB)"
         _db_last "FAILED" "$msg"
         db_notify fail "Backup FAILED: $msg"
         _db_say "Backup" "Backup FAILED: $msg"
@@ -108,6 +111,25 @@ _db_backup_locked() {
     log "database: $msg"
     [[ -n ${DB_QUIET:-} ]] && echo "$msg"
     return $rc
+}
+
+# _db_need_bytes <db...>  - expected backup size: the last backup + 20%, or the
+# database size when there is no backup yet (compressed dumps are smaller)
+_db_need_bytes() {
+    local d last s total=0
+    for d in "$@"; do
+        last=$(db_local_backups | grep -E "^${d}_${DB_STAMP_RE}\.dump$" | head -n1)
+        if [[ -n $last ]]; then s=$(stat -c %s "$DB_BACKUP_DIR/$last"); s=$(( s + s / 5 ))
+        else s=$(db_sql 2>/dev/null <<<"SELECT pg_database_size('$d');"); fi
+        [[ $s =~ ^[0-9]+$ ]] && total=$(( total + s ))
+    done
+    echo "$total"
+}
+
+# db_local_backups  - backup files here, newest first (by the date in the name)
+db_local_backups() {
+    find "$DB_BACKUP_DIR" -maxdepth 1 -type f -name '*.dump' -printf '%f\n' 2>/dev/null |
+        sed -nE "s/^(.+)_(${DB_STAMP_RE})\.dump$/\2 &/p" | sort -r | cut -d' ' -f2
 }
 
 _db_fail_run() { # reason
@@ -152,7 +174,11 @@ Persistent=true
 WantedBy=timers.target
 EOF
             systemctl daemon-reload
-            systemctl enable --now "$DB_UNIT.timer" >/dev/null 2>&1 || return 1
+            if ! systemctl enable --now "$DB_UNIT.timer" >/dev/null 2>&1; then
+                rm -f -- "${DB_UNIT_DIR:?}/${DB_UNIT:?}.timer" "${DB_UNIT_DIR:?}/${DB_UNIT:?}.service"
+                systemctl daemon-reload
+                DB_SCHEDULE=off; db_save; log "FAIL database: backup schedule $t"; return 1
+            fi
         else
             echo "${t#*:} ${t%:*} * * * root /bin/bash \"$self\" --db-backup >/dev/null 2>&1" >"$DB_CRON"
         fi

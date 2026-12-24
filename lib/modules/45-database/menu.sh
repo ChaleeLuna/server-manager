@@ -19,7 +19,7 @@ compose connect to it over the network $DB_NET. Start with: Install PostgreSQL" 
             esac
             continue
         fi
-        c=$(UI_NOTAGS=1 ui_menu "Database" "PostgreSQL: $(db_state || echo stopped)   $DB_IMAGE   port 127.0.0.1:$DB_PORT
+        c=$(UI_NOTAGS=1 ui_menu "Database" "PostgreSQL: $(db_state || echo stopped)   $DB_IMAGE   port 127.0.0.1:$DB_PORT   data $(db_data_size)
 Last backup: $last
 Apps in docker compose: host $DB_CT, network $DB_NET" \
             status   "Status - databases, users, last backup (only shows)" \
@@ -45,7 +45,7 @@ Apps in docker compose: host $DB_CT, network $DB_NET" \
             drive)    db_drive_menu ;;
             psql)     db_need_running && { clear; docker exec -it "$DB_CT" psql -U postgres; } ;;
             start)    db_start || ui_msg "Database" "PostgreSQL did not start. See: docker logs $DB_CT" ;;
-            stop)     ui_yesno "Database" "Stop PostgreSQL? Apps using it stop working until Start." && db_stop ;;
+            stop)     ui_yesno "Database" "Stop PostgreSQL? Apps using it stop working until Start." && { db_stop || ui_msg "Database" "PostgreSQL did not stop. See: docker logs $DB_CT"; } ;;
             restart)  db_restart || ui_msg "Database" "PostgreSQL did not come back. See: docker logs $DB_CT" ;;
             upgrade)  db_upgrade ;;
             help)     db_help ;;
@@ -93,6 +93,10 @@ db_delete_db_confirm() {
     typed=$(ui_input "Delete $d" "This deletes database '$d' and all its data. A backup is made first.
 Type the name of the database to confirm:") || return 1
     [[ $typed == "$d" ]] || { ui_msg "Delete" "The name did not match - nothing deleted."; return 1; }
+    db_with_lock _db_delete_locked "$d"
+}
+_db_delete_locked() {
+    local d="$1"
     ui_info "Delete" "Backing up $d first..."
     local f
     f=$(db_backup_one "$d") || { ui_msg "Delete" "The backup failed - nothing deleted."; return 1; }
@@ -132,9 +136,9 @@ db_backup_menu() {
         all "All databases - and the user list" \
         one "One database - choose which") || return
     case $c in
-        all) ui_info "Backup" "Backing up..."; db_backup_run; ui_msg "Backup" "$(cat "$STATE_DIR/db-last-backup" 2>/dev/null)" ;;
+        all) ui_info "Backup" "Backing up..."; db_backup_run; [[ $? == 2 ]] || ui_msg "Backup" "$(cat "$STATE_DIR/db-last-backup" 2>/dev/null)" ;;
         one) d=$(db_pick_db "Backup now" "Which database?") || return
-             ui_info "Backup" "Backing up $d..."; db_backup_run "$d"; ui_msg "Backup" "$(cat "$STATE_DIR/db-last-backup" 2>/dev/null)" ;;
+             ui_info "Backup" "Backing up $d..."; db_backup_run "$d"; [[ $? == 2 ]] || ui_msg "Backup" "$(cat "$STATE_DIR/db-last-backup" 2>/dev/null)" ;;
     esac
 }
 
@@ -149,7 +153,7 @@ db_restore_menu() {
     if [[ $c == local ]]; then
         while read -r f; do
             [[ -n $f ]] && items+=("$f" "$(du -h "$DB_BACKUP_DIR/$f" | cut -f1)")
-        done < <(find "$DB_BACKUP_DIR" -maxdepth 1 -name '*.dump' -printf '%f\n' 2>/dev/null | sort -r)
+        done < <(db_local_backups)
     else
         db_drive_ready || { ui_msg "Restore" "Google Drive is not connected. Use: Database > Google Drive."; return; }
         from=drive
@@ -185,9 +189,9 @@ Every run sends one Telegram message (when Alerts has Telegram connected)." \
                db_schedule_set "$t" && ui_msg "Backup schedule" "Backups run every day at $t." \
                    || ui_msg "Backup schedule" "Use a time like 03:00." ;;
         keep)  n=$(ui_input "Keep counts" "Backups to keep on this server (per database):" "$DB_KEEP_LOCAL") || return
-               [[ $n =~ ^[0-9]{1,3}$ ]] && (( n >= 1 )) && DB_KEEP_LOCAL=$n
+               if [[ $n =~ ^[0-9]{1,3}$ ]] && (( n >= 1 )); then DB_KEEP_LOCAL=$n; else ui_msg "Keep counts" "Use a number from 1 to 999 - kept $DB_KEEP_LOCAL."; fi
                n=$(ui_input "Keep counts" "Backups to keep on Google Drive (per database):" "$DB_KEEP_DRIVE") || return
-               [[ $n =~ ^[0-9]{1,3}$ ]] && (( n >= 1 )) && DB_KEEP_DRIVE=$n
+               if [[ $n =~ ^[0-9]{1,3}$ ]] && (( n >= 1 )); then DB_KEEP_DRIVE=$n; else ui_msg "Keep counts" "Use a number from 1 to 999 - kept $DB_KEEP_DRIVE."; fi
                db_save ;;
         off)   db_schedule_set off && ui_msg "Backup schedule" "Automatic backups are off." ;;
     esac
@@ -236,7 +240,7 @@ are not compatible). See Help: UPGRADE. Nothing changed."
     DB_IMAGE=$img; db_compose_text >"$DB_COMPOSE"; db_save
     ui_info "Upgrade" "Restarting with $img..."
     if db_compose pull >/dev/null 2>&1 && db_compose up -d >/dev/null 2>&1 && db_wait_healthy; then
-        log "database: upgraded to $img"; return 0
+        log "database: upgraded to $img"; db_notify ok "PostgreSQL upgraded to $img"; return 0
     fi
     log "FAIL database: upgrade to $img"
     ui_msg "Upgrade" "PostgreSQL did not come back after the upgrade. See: docker logs $DB_CT"
@@ -247,6 +251,11 @@ db_upgrade() {
     local img
     img=$(ui_input "Upgrade" "Now: $DB_IMAGE. New image (same major version), e.g. postgres:${DB_IMAGE#postgres:}:" "$DB_IMAGE") || return
     ui_yesno "Upgrade" "Back up first, then switch to $img? Apps lose the database for a moment." || return
-    db_backup_run >/dev/null 2>&1 || { ui_msg "Upgrade" "The backup failed - nothing changed."; return; }
+    local rc; DB_QUIET=1 db_backup_run >/dev/null 2>&1; rc=$?    # quiet: no hidden boxes
+    case $rc in
+        0) ;;
+        2) ui_msg "Upgrade" "A backup is running - try again later. Nothing changed."; return ;;
+        *) ui_msg "Upgrade" "The backup failed ($(cat "$STATE_DIR/db-last-backup" 2>/dev/null)). Nothing changed."; return ;;
+    esac
     db_upgrade_to "$img" && ui_msg "Upgrade" "PostgreSQL now runs $img."
 }

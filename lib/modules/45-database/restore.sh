@@ -16,7 +16,9 @@ db_dump_owner() {
 # db_restore <dumpfile> <target_db>
 # Restores into <target>_restoring; only when that worked is the old database
 # (backed up first) replaced, so a failed restore leaves it unchanged.
-db_restore() {
+db_restore() { db_with_lock _db_restore_locked "$@"; }
+
+_db_restore_locked() {
     local f="$1" d="$2" name owner p tmp errlog="$STATE_DIR/db-restore.log"
     name=${f##*/}
     tmp="${d:0:50}_restoring"
@@ -74,10 +76,10 @@ db_restore() {
 # db_restore_from_drive <name> <target_db>  - downloads (if not here yet), then restores
 db_restore_from_drive() {
     local f="$DB_BACKUP_DIR/$1"
-    mkdir -p "$DB_BACKUP_DIR"
+    mkdir -p "$DB_BACKUP_DIR"; chmod 700 "$DB_BACKUP_DIR"
     if [[ ! -s $f ]]; then
         ui_info "Restore" "Downloading $1 from Google Drive..."
-        db_drive_get "$1" "$f" || { rm -f "$f"; ui_msg "Restore" "Could not download $1 from Google Drive."; return 1; }
+        ( umask 077; db_drive_get "$1" "$f" ) || { rm -f "$f"; ui_msg "Restore" "Could not download $1 from Google Drive."; return 1; }
         chmod 600 "$f"
     fi
     db_restore "$f" "$2"

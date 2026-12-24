@@ -98,5 +98,8 @@ db_drive_trim() {
 }
 
 # for Restore
-db_drive_list() { db_rclone lsf --format p --files-only "gdrive:$DB_DRIVE_DIR" 2>/dev/null | grep -E "_${DB_STAMP_RE}\.dump$" | sort -r; }
+db_drive_list() {
+    db_rclone lsf --format p --files-only "gdrive:$DB_DRIVE_DIR" 2>/dev/null |
+        sed -nE "s/^(.+)_(${DB_STAMP_RE})\.dump$/\2 &/p" | sort -r | cut -d' ' -f2
+}
 db_drive_get()  { db_rclone copyto "gdrive:$DB_DRIVE_DIR/$1" "$2" >/dev/null 2>&1 && [[ -s $2 ]]; }

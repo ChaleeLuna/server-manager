@@ -17,10 +17,22 @@ db_compose() { docker compose --project-directory "$DB_DIR" -f "$DB_COMPOSE" "$@
 
 db_have_docker() { command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; }
 
+_db_compose_missing() {
+    ui_msg "Database" "Docker is installed, but its compose plugin is missing. Install it:
+  apt install docker-compose-v2        (Ubuntu / Debian packages)
+  apt install docker-compose-plugin    (Docker's own packages)
+then come back here."
+}
+
 db_need_docker() {
-    db_have_docker && return 0
-    ui_msg "Database" "Docker (with the compose plugin) is not installed. Use: Install PostgreSQL."
-    return 1
+    if ! command -v docker >/dev/null 2>&1; then
+        ui_msg "Database" "Docker is not installed. Use: Database > Install PostgreSQL."; return 1
+    fi
+    docker compose version >/dev/null 2>&1 || { _db_compose_missing; return 1; }
+    if ! docker info >/dev/null 2>&1; then
+        ui_msg "Database" "Docker is installed but not running. Start it:
+  systemctl start docker"; return 1
+    fi
 }
 
 db_state() { docker inspect -f '{{.State.Health.Status}}' "$DB_CT" 2>/dev/null | head -n1; }
@@ -54,6 +66,7 @@ db_wait_healthy() {
 
 db_install_docker() {
     db_have_docker && return 0
+    command -v docker >/dev/null 2>&1 && { _db_compose_missing; return 1; }
     ui_yesno "Install Docker" "Docker is not installed. Install it now with Docker's official script
 (https://get.docker.com)? It adds Docker's package source and installs
 docker and the compose plugin." || return 1
@@ -107,6 +120,8 @@ db_stop()    { db_need_docker || return 1; db_compose stop >/dev/null 2>&1 && lo
 db_restart() { db_need_docker || return 1; db_compose restart >/dev/null 2>&1 && db_wait_healthy && log "database: restarted"; }
 
 # db_status_text  - screen text for Status
+db_data_size() { du -sh "$DB_DATA" 2>/dev/null | cut -f1; }
+
 db_status_text() {
     db_load
     echo "PostgreSQL : $(db_state || true)   image: $DB_IMAGE"

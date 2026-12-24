@@ -213,7 +213,7 @@ _fake_pg() {
                 head -c "${DUMP_BYTES:-100}" /dev/zero | tr '\0' x; return 0 ;;
             *"pg_dumpall"*) echo "CREATE ROLE shop;"; return 0 ;;
             "inspect "*) echo "${PG_STATE-healthy}"; return 0 ;;
-            *"pg_restore --list"*) return "${LIST_RC:-0}" ;;
+            *"pg_restore -f /dev/null"*) return "${LIST_RC:-0}" ;;
             *" -i "*)
                 case $(cat "$T/last_stdin") in
                     *"SELECT datname FROM pg_database"*) printf '%s\n' ${DB_LIST:-} ;;
@@ -272,7 +272,7 @@ test_backup_refuses_low_disk() {
 test_backup_lock() {
     _fake_pg; DB_LIST="shop"
     flock "$STATE_DIR/db-backup.lock" sleep 3 & sleep 0.5
-    db_backup_run; assert_eq 1 $? "refused"
+    db_backup_run; assert_eq 2 $? "refused"
     assert_contains "$(cat "$T/ui.log")" "A backup is running" "message"
     wait
 }
@@ -513,6 +513,87 @@ test_drive_trim_skips_trash() {
     _rclone_reply() { [[ $* == *"lsf --format p"* ]] && printf '%s\n' a_2026-12-01_0300.dump a_2026-12-02_0300.dump; return 0; }
     db_drive_trim
     assert_true "no trash" grep -q -- "--drive-use-trash=false" "$T/rclone.log"
+}
+
+# --- small fixes after v1.1.0 -------------------------------------------------------------
+test_disk_check_uses_last_backup_size() {
+    _fake_pg; DB_LIST="shop"; DB_SIZE_BYTES=999999999999999
+    head -c 1000 /dev/zero >"$DB_BACKUP_DIR/shop_2026-12-01_030000.dump"
+    db_backup_run; assert_eq 0 $? "a small earlier backup means it fits"
+}
+test_backup_full_read_check() {
+    _fake_pg; DB_LIST="shop"
+    db_backup_run
+    assert_true "whole file read" grep -q "pg_restore -f /dev/null" "$T/docker.log"
+}
+test_backup_busy_returns_2() {
+    _fake_pg; DB_LIST="shop"
+    flock "$STATE_DIR/db-backup.lock" sleep 3 & sleep 0.5
+    db_backup_run; assert_eq 2 $? "busy"
+    wait
+}
+test_restore_waits_for_no_backup() {
+    _fake_restore
+    flock "$STATE_DIR/db-backup.lock" sleep 3 & sleep 0.5
+    db_restore "$RF" shop; assert_eq 2 $? "refused while a backup runs"
+    assert_false "nothing dropped" grep -q "DROP DATABASE" "$T/sql.log"
+    assert_contains "$(cat "$T/ui.log")" "A backup is running" "message"
+    wait
+}
+test_upgrade_backup_is_quiet_and_reason_shown() {
+    db_load; DB_IMAGE=postgres:17; ANSWERS=$'postgres:17.4\nyes'
+    db_backup_run() { echo "quiet=${DB_QUIET:-}" >>"$T/run.log"; return 2; }
+    db_upgrade
+    assert_true "backup ran quietly" grep -q "quiet=1" "$T/run.log"
+    assert_contains "$(cat "$T/ui.log")" "A backup is running" "reason shown"
+}
+test_upgrade_telegram() {
+    tg_load() { return 0; }
+    db_load; DB_IMAGE=postgres:17; mkdir -p "$DB_DIR"; db_compose_text >"$DB_COMPOSE"; DOCKER_OUT=healthy
+    db_upgrade_to postgres:17.4
+    assert_contains "$(cat "$T/tg.log")" "✅ PostgreSQL upgraded to postgres:17.4" "telegram"
+}
+test_compose_plugin_missing_no_get_docker() {
+    curl() { echo "curl $*" >>"$T/curl.log"; }
+    _docker_reply() { [[ $1 == compose ]] && return 1; return 0; }
+    db_install_docker; assert_eq 1 $? "stops"
+    assert_false "get.docker.com not run" test -s "$T/curl.log"
+    assert_contains "$(cat "$T/ui.log")" "docker-compose-v2" "says what to install"
+}
+test_docker_daemon_down_message() {
+    mkdir -p "$DB_DIR"; db_load; db_compose_text >"$DB_COMPOSE"
+    _docker_reply() { [[ $1 == info ]] && return 1; return 0; }
+    db_need_running; assert_eq 1 $? "refused"
+    assert_contains "$(cat "$T/ui.log")" "systemctl start docker" "says how to start Docker"
+}
+test_reserved_names_refused() {
+    assert_false user   db_valid_name user
+    assert_false order  db_valid_name order
+    assert_false public db_valid_name public
+    assert_true  users  db_valid_name users
+}
+test_restore_from_drive_private_folder() {
+    _fake_restore; TARGET_EXISTS=0; rm -rf "$DB_BACKUP_DIR"
+    db_drive_get() { echo data >"$2"; }
+    db_restore_from_drive shop_2026-12-05_030000.dump shop_new
+    assert_eq 700 "$(stat -c %a "$DB_BACKUP_DIR")" "folder mode"
+}
+test_local_backups_newest_first() {
+    : >"$DB_BACKUP_DIR/zeta_2026-12-01_030000.dump"; : >"$DB_BACKUP_DIR/alpha_2026-12-05_030000.dump"
+    : >"$DB_BACKUP_DIR/beta_2026-12-03_030000.dump"
+    assert_eq $'alpha_2026-12-05_030000.dump\nbeta_2026-12-03_030000.dump\nzeta_2026-12-01_030000.dump' \
+        "$(db_local_backups)" "by date"
+}
+test_schedule_enable_failure_removes_units() {
+    has_systemd() { return 0; }; systemctl() { [[ $1 == enable ]] && return 1; return 0; }
+    DB_UNIT_DIR=$T/units; mkdir -p "$DB_UNIT_DIR"; db_load
+    db_schedule_set 03:00; assert_eq 1 $? "failed"
+    assert_false "timer removed" test -f "$DB_UNIT_DIR/server-manager-dbbackup.timer"
+    db_load; assert_eq off "$DB_SCHEDULE" "not saved as on"
+}
+test_data_size() {
+    mkdir -p "$DB_DATA"; head -c 2000000 /dev/zero >"$DB_DATA/f"
+    assert_contains "$(db_data_size)" "M" "size shown"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

@@ -49,6 +49,10 @@ db_save() {
 db_valid_name() {
     [[ $1 =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || return 1
     case $1 in postgres|template0|template1) return 1 ;; esac
+    # SQL reserved words: CREATE DATABASE user / order ... would fail
+    case " all analyse analyze and any array as asc asymmetric authorization both case cast check collate column concurrently constraint create cross current_catalog current_date current_role current_schema current_time current_timestamp current_user default deferrable desc distinct do else end except false fetch for foreign freeze from full grant group having ilike in initially inner intersect into is isnull join lateral leading left like limit localtime localtimestamp natural not notnull null offset on only or order outer overlaps placing primary public references returning right select session_user similar some symmetric system_user table tablesample then to trailing true union unique user using variadic verbose when where window with " in
+        *" $1 "*) return 1 ;;
+    esac
 }
 
 db_installed() { [[ -f $DB_COMPOSE ]]; }
