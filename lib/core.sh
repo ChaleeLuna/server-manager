@@ -7,6 +7,7 @@ APP="server-manager"
 VERSION="3.0"
 LOG_FILE="/var/log/server-manager.log"
 STATE_DIR="/var/lib/server-manager"
+CONF_DIR="/etc/server-manager"     # settings (alerts, telegram) - root only
 SHOW_SYSTEM=0                      # 1 = also list system users / groups
 ADMIN="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
 TMP_FILE=""
@@ -156,6 +157,12 @@ migrate_old_names() {
         log "migrated fail2ban jail file to server-manager-sshd.local"
     fi
     [[ -d /root/usermgr-backup && ! -e /root/server-manager-backup ]] && mv /root/usermgr-backup /root/server-manager-backup
+    # v3.0 saved alert settings to /alerts.conf by mistake (CONF_DIR was not set yet)
+    if [[ -f /alerts.conf && ! -e $CONF_DIR/alerts.conf ]] && head -n1 /alerts.conf | grep -q '^# server-manager alert settings'; then
+        mkdir -p "$CONF_DIR" && chmod 700 "$CONF_DIR"
+        mv /alerts.conf "$CONF_DIR/alerts.conf" && chmod 600 "$CONF_DIR/alerts.conf"
+        log "migrated /alerts.conf to $CONF_DIR/alerts.conf"
+    fi
     return 0
 }
 

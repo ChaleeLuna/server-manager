@@ -5,7 +5,6 @@
 #  through a file descriptor, never on the command line (where `ps` shows it).
 # =============================================================================
 
-CONF_DIR=/etc/server-manager
 TG_CONF="$CONF_DIR/telegram.conf"
 TG_TOKEN="" TG_CHAT=""
 
