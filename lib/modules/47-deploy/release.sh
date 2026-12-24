@@ -32,14 +32,20 @@ dp_write_override() {
 
 # dp_release_new <ws> <sha>  - copies the checkout (no .git) + .env; prints the folder
 dp_release_new() {
-    local ws=$1 sha=$2 rel env
+    local ws=$1 sha=$2 rel env real base tmp
+    # the checkout belongs to the runner user: no part of its path may be a link elsewhere
+    local r=${APP_REPO#*/} w="$DP_RUNNER_DIR/$APP_NAME/_work"
+    base="$(readlink -f "$DP_RUNNER_DIR")/$APP_NAME/_work/$r/$r"
+    real=$(readlink -f "$ws" 2>/dev/null)
+    if [[ -L $w || -L $w/$r || -L $ws || ! -d $ws || $real != "$base" ]]; then echo "the checkout folder is not inside $DP_RUNNER_DIR/$APP_NAME/_work" >&2; return 1; fi
     rel="$(dp_rel_dir)/$(date +%Y%m%d-%H%M%S)-${sha:0:7}"
     mkdir -p "$rel" && chmod 755 "$rel" || return 1
-    tar -C "$ws" --exclude=.git -cf - . | tar -C "$rel" --no-same-owner -xf - || return 1
+    tar -C "$real" --exclude=.git -cf - . | tar -C "$rel" --no-same-owner --no-overwrite-dir -xf - || return 1
+    chmod 755 "$rel"                                  # never the checkout's own mode
     env="$(dp_app_dir "$APP_NAME")/.env"
-    rm -f "$rel/.env"
-    ( umask 077; if [[ -f $env ]]; then cat "$env"; fi >"$rel/.env" )
-    chmod 600 "$rel/.env"
+    tmp=$(mktemp "$(dp_rel_dir)/.env.XXXXXX") || return 1    # written aside, then renamed over
+    if [[ -f $env ]]; then cat "$env" >"$tmp"; fi       # whatever the checkout put at .env
+    chmod 600 "$tmp"; mv -f "$tmp" "$rel/.env"
     dp_write_override "$rel"
     echo "$rel"
 }
@@ -98,12 +104,15 @@ dp_health_wait() {
             if [[ $state == exited || $state == dead ]]; then
                 code=$(sed -nE 's/.*Exited \(([0-9]+)\).*/\1/p' <<<"$status")
                 if [[ $code != 0 ]]; then DP_REASON="service $s exited (code ${code:-?})"; DP_BAD_SERVICE=$s; return 1; fi
+            elif [[ $state == restarting ]]; then
+                DP_REASON="service $s keeps restarting"; DP_BAD_SERVICE=$s; return 1
             elif [[ $status == *"(unhealthy)"* ]]; then
                 DP_REASON="service $s is unhealthy"; DP_BAD_SERVICE=$s; return 1
             elif [[ $state != running || $status == *"health: starting"* ]]; then
                 ready=""
             fi
         done <<<"$lines"
+        if [[ -n $ready ]] && ! _dp_restarted; then return 1; fi
         if [[ -n $ready ]] && dp_http_ok; then return 0; fi
         if (( SECONDS >= end )); then
             if [[ -n $ready ]]; then DP_REASON="no answer on port $APP_LOCAL_PORT$APP_HEALTH_PATH"; DP_BAD_SERVICE=$APP_SERVICE
@@ -112,6 +121,17 @@ dp_health_wait() {
         fi
         sleep "${DP_POLL:-3}"; (( DP_POLL )) || sleep 0.1
     done
+}
+
+# _dp_restarted  - 0 = no container restarted since it was started; else DP_REASON
+_dp_restarted() {
+    local ids s n
+    ids=$(docker ps -aq --filter "label=com.docker.compose.project=sm-$APP_NAME" 2>/dev/null)
+    [[ -n $ids ]] || return 0
+    while read -r s n; do
+        if [[ $n =~ ^[0-9]+$ ]] && (( n > 0 )); then DP_REASON="service $s keeps restarting"; DP_BAD_SERVICE=$s; return 1; fi
+    done < <(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.RestartCount}}' $ids 2>/dev/null)
+    return 0
 }
 
 dp_service_logs() { dp_compose "$1" logs --no-color --tail 5 "$2" 2>&1 | tail -n 5; }

@@ -58,8 +58,9 @@ TAILSCALE (private apps)
 
 SAFETY
   Anyone who can push to these repos can run anything on this
-  server (a compose file can ask Docker for anything). Keep the
-  repos private, and:
+  server (a compose file can ask Docker for anything). The same
+  goes for anything a workflow runs, and for the gh-runner user.
+  Keep the repos private, and:
   - turn on 2FA or a passkey for your GitHub account,
   - use only trusted actions in workflows (the tool's workflow
     uses only actions/checkout),

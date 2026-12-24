@@ -69,7 +69,11 @@ whether it worked. A bad version must not leave the site down.
     tool's log.
   - A broken new version left running with no message.
   - A deploy reporting OK while the site does not answer.
-  - The runner user getting general root, rather than only `--deploy`.
+  - The runner user getting a general sudo rule: it may only run `--deploy <app>`.
+    (Accepted, written down after the final review: whatever runs in a workflow or as
+    the runner user can still reach root through the compose file it deploys, the
+    same trust as "anyone who can push". The tool also refuses symlinked checkout
+    paths and never lets the checkout set the release folder's mode or its .env.)
   - Removing an app leaving its DNS record or tunnel route pointing at nothing,
     or deleting DNS records the tool did not make.
   - App data lost on a normal redeploy.

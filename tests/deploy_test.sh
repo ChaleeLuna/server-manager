@@ -330,7 +330,7 @@ test_on_branch() {
     assert_false off dp_on_branch /ws
 }
 test_release_copies_without_git_and_env_600() {
-    _app private; local ws=$T/ws; mkdir -p "$ws/.git" "$ws/src"; echo hi >"$ws/src/a"; mkdir -p "$DP_APPS_DIR/shop"; echo K=v >"$DP_APPS_DIR/shop/.env"
+    _app private; local ws; ws=$(dp_workspace); mkdir -p "$ws/.git" "$ws/src"; echo hi >"$ws/src/a"; mkdir -p "$DP_APPS_DIR/shop"; echo K=v >"$DP_APPS_DIR/shop/.env"
     local rel; rel=$(dp_release_new "$ws" abcdef1234)
     assert_true copied test -f "$rel/src/a"; assert_false nogit test -e "$rel/.git"
     assert_eq 600 "$(stat -c %a "$rel/.env")" "env mode"; assert_eq K=v "$(cat "$rel/.env")" "env copied"
@@ -338,7 +338,7 @@ test_release_copies_without_git_and_env_600() {
     assert_contains "$(cat "$DP_APPS_DIR/shop/compose.server.yml")" '127.0.0.1:18000:3000' "override names the service even when config lists nothing"
 }
 test_release_without_env_gets_empty_one() {
-    _app private; local ws=$T/ws; mkdir -p "$ws"; echo x >"$ws/f"
+    _app private; local ws; ws=$(dp_workspace); mkdir -p "$ws"; echo x >"$ws/f"
     local rel; rel=$(dp_release_new "$ws" abcdef1234)
     assert_true empty test -f "$rel/.env"; assert_eq 600 "$(stat -c %a "$rel/.env")" "mode"
 }
@@ -650,6 +650,39 @@ test_pick_app_item_text() {
 test_history_text_newest_first() {
     printf '2026-12-01 10:00:00\ta\t1111111\tOK\tu1\n2026-12-02 10:00:00\tb\t2222222\tFAILED\tboom\n' >"$DP_HISTORY"
     local t; t=$(dp_history_text); assert_eq b "$(awk 'NR==1{print $3}' <<<"$t")" "newest first"
+}
+
+# --- Final review fixes -----------------------------------------------------------------
+test_health_fails_on_restarting() {
+    _app private
+    _docker_reply() { [[ $1 == ps ]] && printf 'web|restarting|Restarting (1) 2 seconds ago\n'; return 0; }
+    assert_false fails dp_health_wait /rel; assert_eq "service web keeps restarting" "$DP_REASON" "reason"; assert_eq web "$DP_BAD_SERVICE" "svc"
+}
+test_health_fails_when_restarted_since_start() {
+    _app private
+    _docker_reply() { case "$1" in ps) [[ $* == *" -aq"* ]] && echo c1 || printf 'web|running|Up 1 second\n';; inspect) echo "web 2";; esac; return 0; }
+    _curl_reply() { printf 200; }
+    assert_false fails dp_health_wait /rel; assert_eq "service web keeps restarting" "$DP_REASON" "reason"
+}
+test_mask_handles_inline_comment_and_spaces() {
+    mkdir -p "$DP_APPS_DIR/shop"; printf 'API_KEY=abcdef123 # prod\nOTHER = zyxwvu987  \nQ="quoted # kept"\n' >"$DP_APPS_DIR/shop/.env"
+    assert_eq "k=*** o=*** q=***" "$(echo 'k=abcdef123 o=zyxwvu987 q=quoted # kept' | dp_mask shop)" "masked"
+}
+test_release_dir_not_writable_by_workspace_mode() {
+    _app private; local ws; ws=$(dp_workspace); mkdir -p "$ws"; echo x >"$ws/f"; chmod 777 "$ws"
+    local rel; rel=$(dp_release_new "$ws" abcdef1234)
+    assert_eq 755 "$(stat -c %a "$rel")" "release dir mode"
+}
+test_release_env_replaces_planted_symlink() {
+    _app private; local ws; ws=$(dp_workspace); mkdir -p "$ws"; echo x >"$ws/f"; echo SECRET=v >"$DP_APPS_DIR/shop/.env" 2>/dev/null || { mkdir -p "$DP_APPS_DIR/shop"; echo SECRET=v >"$DP_APPS_DIR/shop/.env"; }
+    ln -s "$T/victim" "$ws/.env"; echo keep >"$T/victim"
+    local rel; rel=$(dp_release_new "$ws" abcdef1234)
+    assert_false notlink test -L "$rel/.env"; assert_eq keep "$(cat "$T/victim")" "target untouched"; assert_eq SECRET=v "$(cat "$rel/.env")" "env"
+}
+test_release_refuses_symlinked_workspace() {
+    _app private; mkdir -p "$T/elsewhere" "$DP_RUNNER_DIR/shop/_work/shop"; echo secret >"$T/elsewhere/x"
+    ln -s "$T/elsewhere" "$DP_RUNNER_DIR/shop/_work/shop/shop"
+    assert_false refused dp_release_new "$(dp_workspace)" abcdef1234
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

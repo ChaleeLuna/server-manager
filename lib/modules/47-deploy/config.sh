@@ -100,8 +100,13 @@ dp_mask() {
             sub(/\r$/, ""); if ($0 ~ /^[ \t]*(#|$)/) next
             sub(/^[ \t]*export[ \t]+/, "")
             i = index($0, "="); if (!i) next
-            v = substr($0, i + 1)
-            if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+            v = substr($0, i + 1); sub(/^[ \t]+/, "", v)
+            q = substr(v, 1, 1)
+            if (q == "\"" || q == "\047") {              # quoted: up to the closing quote
+                j = index(substr(v, 2), q); if (j) v = substr(v, 2, j - 1); else v = substr(v, 2)
+            } else {                                       # unquoted: drop " # comment", trim
+                sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
+            }
             if (length(v) >= 6) vals[++n] = v
             next }
          { line = $0
