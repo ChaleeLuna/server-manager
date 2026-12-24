@@ -291,4 +291,5 @@ test_update_question_is_short() {
     assert_true "question at most 8 lines" test "$(wc -l <"$T/yesno.log")" -le 8
 }
 
-run_tests "${1:-}"
+# run only when executed (tests/e2e_github.sh sources this file for its helpers)
+[[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
