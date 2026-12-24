@@ -42,7 +42,7 @@ db_restore() {
             log "database: restore created user $owner"
             ui_msg "Restore" "The backup belongs to user '$owner', who did not exist here. It was created:
   user $owner   password $p
-(the password is saved on this server)"
+(saved - see DB users > Show connection info)"
         else
             owner=postgres
         fi

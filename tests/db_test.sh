@@ -416,4 +416,36 @@ test_restore_from_drive_downloads() {
     assert_true "downloaded" test -s "$DB_BACKUP_DIR/shop_2026-12-05_030000.dump"
 }
 
+# --- Task 7: menus ----------------------------------------------------------------------
+test_upgrade_refuses_major() {
+    db_load; DB_IMAGE=postgres:17
+    db_upgrade_to postgres:18; assert_eq 1 $? "refused"
+    assert_false "nothing pulled" grep -q pull "$T/docker.log"
+    assert_contains "$(cat "$T/ui.log")" "dump and restore" "explains"
+}
+test_upgrade_same_major() {
+    db_load; DB_IMAGE=postgres:17; mkdir -p "$DB_DIR"; db_compose_text >"$DB_COMPOSE"; DOCKER_OUT=healthy
+    db_upgrade_to postgres:17.4; assert_eq 0 $? "upgraded"
+    assert_true "pulled" grep -q "compose.* pull" "$T/docker.log"
+    assert_true "compose has new image" grep -q "image: postgres:17.4" "$DB_COMPOSE"
+    db_load; assert_eq postgres:17.4 "$DB_IMAGE" "saved"
+}
+test_upgrade_rejects_other_images() {
+    db_load; db_upgrade_to "mysql:8"; assert_eq 1 $? "refused"
+}
+test_delete_db_backs_up_first() {
+    _fake_pg; ANSWERS="shop"
+    db_delete_db_confirm shop; assert_eq 0 $? "deleted"
+    local b d; b=$(_line "pg_dump -U postgres -Fc shop"); d=$(_line "DROP DATABASE shop")
+    assert_true "backup before drop" test "${b:-99}" -lt "${d:-0}"
+}
+test_delete_db_wrong_name_keeps_it() {
+    _fake_pg; ANSWERS="shopp"
+    db_delete_db_confirm shop; assert_eq 1 $? "kept"
+    assert_false "no drop" grep -q "DROP DATABASE" "$T/all.log"
+}
+test_restore_default_target_from_file_name() {
+    assert_eq shop_old "$(db_dump_dbname shop_old_2026-12-01_030000.dump)" "name"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

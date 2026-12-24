@@ -228,4 +228,9 @@ test_stale_breadcrumb_is_caught() {
     assert_eq 3 "$(grep -c . <<<"$out")" "only the stale ones"
 }
 
+test_notags_database() {
+    assert_notags /src/lib/modules/45-database/menu.sh "Database" "Databases" "DB users" "Backup now" \
+        "Restore" "Restore into" "Backup schedule" "Google Drive"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
