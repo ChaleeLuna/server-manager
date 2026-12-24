@@ -344,4 +344,76 @@ test_drive_failure_keeps_local_trim() {
     assert_contains "$(cat "$T/tg.log")" "Google Drive FAILED: quota" "drive failure said"
 }
 
+# --- Task 6: restore --------------------------------------------------------------------
+# TARGET_EXISTS / OWNER_EXISTS = 1|0, pg_dump fails when DUMP_FAIL is set
+_fake_restore() {
+    _docker_reply() {
+        local a="$*"
+        case $a in
+            *"pg_dump -U postgres -Fc "*) [[ -n ${DUMP_FAIL:-} ]] && return 1; echo dumpdata; return 0 ;;
+            *"pg_restore --list"*) printf '%s\n' ';' '; Archive created at 2026-12-24' \
+                                     '215; 1259 16386 TABLE public items shop' '216; 1259 16390 TABLE public orders shop'; return 0 ;;
+            *"pg_restore -U postgres"*) return "${RESTORE_RC:-0}" ;;
+            *" -i "*)
+                case $(cat "$T/last_stdin") in
+                    *"FROM pg_database WHERE datname"*) [[ ${TARGET_EXISTS:-1} == 1 ]] && echo 1 ;;
+                    *"FROM pg_roles WHERE rolname"*)    [[ ${OWNER_EXISTS:-1} == 1 ]] && echo 1 ;;
+                esac
+                return 0 ;;
+        esac
+        return 0
+    }
+    tg_load() { return 0; }
+    db_load
+    echo dump >"$DB_BACKUP_DIR/shop_2026-12-01_030000.dump"
+    RF="$DB_BACKUP_DIR/shop_2026-12-01_030000.dump"
+}
+_line() { grep -n -m1 -F -- "$1" "$T/all.log" | cut -d: -f1; }
+
+test_restore_backs_up_first() {
+    _fake_restore
+    db_restore "$RF" shop; assert_eq 0 $? "restored"
+    local b d; b=$(_line "pg_dump -U postgres -Fc shop"); d=$(_line "DROP DATABASE shop")
+    assert_true "backup ran" test -n "$b"
+    assert_true "backup before drop" test "${b:-99}" -lt "${d:-0}"
+    assert_contains "$(cat "$T/tg.log")" "✅ Restore OK: shop_2026-12-01_030000.dump into shop" "telegram"
+}
+test_restore_aborts_if_backup_fails() {
+    _fake_restore; DUMP_FAIL=1
+    db_restore "$RF" shop; assert_eq 1 $? "aborted"
+    assert_false "no drop" grep -q "DROP DATABASE" "$T/all.log"
+    assert_contains "$(cat "$T/ui.log")" "nothing changed" "message"
+}
+test_restore_terminates_connections() {
+    _fake_restore
+    db_restore "$RF" shop
+    local k d; k=$(_line "pg_terminate_backend"); d=$(_line "DROP DATABASE shop")
+    assert_true "terminate before drop" test "${k:-99}" -lt "${d:-0}"
+}
+test_restore_creates_missing_owner() {
+    _fake_restore; OWNER_EXISTS=0
+    db_restore "$RF" shop
+    assert_contains "$(cat "$T/sql.log")" "CREATE ROLE shop LOGIN PASSWORD" "role created"
+    assert_true "saved" grep -q "^shop shop " "$DB_CREDS"
+    assert_contains "$(cat "$T/all.log")" "--role=shop" "restored as owner"
+}
+test_restore_new_name_no_drop() {
+    _fake_restore; TARGET_EXISTS=0
+    db_restore "$RF" shop_copy; assert_eq 0 $? "restored"
+    assert_false "no drop" grep -q "DROP DATABASE" "$T/all.log"
+    assert_false "no backup of a new db" grep -q "pg_dump -U postgres -Fc shop_copy" "$T/all.log"
+    assert_contains "$(cat "$T/sql.log")" "CREATE DATABASE shop_copy OWNER shop" "created"
+}
+test_restore_failure_telegram() {
+    _fake_restore; TARGET_EXISTS=0; RESTORE_RC=1
+    db_restore "$RF" shop_copy; assert_eq 1 $? "failed"
+    assert_contains "$(cat "$T/tg.log")" "❌ Restore FAILED: shop_copy" "telegram"
+}
+test_restore_from_drive_downloads() {
+    _fake_restore; TARGET_EXISTS=0
+    db_drive_get() { echo data >"$2"; }
+    db_restore_from_drive shop_2026-12-05_030000.dump shop_new; assert_eq 0 $? "restored"
+    assert_true "downloaded" test -s "$DB_BACKUP_DIR/shop_2026-12-05_030000.dump"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
