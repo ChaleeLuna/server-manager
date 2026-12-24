@@ -316,4 +316,73 @@ test_offline_public_removes_dns_then_routes() {
     dp_offline public shop.example.com ""; assert_eq $'dns_del shop.example.com\ningress' "$(cat "$T/calls")" "both"
 }
 
+# --- Task 6: releases, build, start, health ---------------------------------------------
+test_workspace_path() { _app private; assert_eq "$DP_RUNNER_DIR/shop/_work/shop/shop" "$(dp_workspace)" "path"; }
+test_on_branch() {
+    _app private; APP_BRANCH=main
+    _git_reply() { [[ $* == *"branch -r --contains HEAD"* ]] && printf '  origin/feature\n  origin/main\n'; return 0; }
+    assert_true on dp_on_branch /ws
+    _git_reply() { [[ $* == *"branch -r --contains HEAD"* ]] && printf '  origin/feature\n  origin/main-old\n'; return 0; }
+    assert_false off dp_on_branch /ws
+}
+test_release_copies_without_git_and_env_600() {
+    _app private; local ws=$T/ws; mkdir -p "$ws/.git" "$ws/src"; echo hi >"$ws/src/a"; mkdir -p "$DP_APPS_DIR/shop"; echo K=v >"$DP_APPS_DIR/shop/.env"
+    local rel; rel=$(dp_release_new "$ws" abcdef1234)
+    assert_true copied test -f "$rel/src/a"; assert_false nogit test -e "$rel/.git"
+    assert_eq 600 "$(stat -c %a "$rel/.env")" "env mode"; assert_eq K=v "$(cat "$rel/.env")" "env copied"
+    assert_contains "$rel" "-abcdef1" "sha7 in name"
+    assert_contains "$(cat "$DP_APPS_DIR/shop/compose.server.yml")" '127.0.0.1:18000:3000' "override names the service even when config lists nothing"
+}
+test_release_without_env_gets_empty_one() {
+    _app private; local ws=$T/ws; mkdir -p "$ws"; echo x >"$ws/f"
+    local rel; rel=$(dp_release_new "$ws" abcdef1234)
+    assert_true empty test -f "$rel/.env"; assert_eq 600 "$(stat -c %a "$rel/.env")" "mode"
+}
+test_trim_keeps_current_and_previous() {
+    _app private; local d=$DP_SRV/shop/releases i; for i in 1 2 3 4 5 6 7 8; do mkdir -p "$d/2026010$i-000000-aaaaaa$i"; done
+    dp_set_current "$d/20260101-000000-aaaaaa1"; dp_trim_releases 20260102-000000-aaaaaa2
+    assert_eq 7 "$(ls "$d" | wc -l)" "5 newest + current + previous"
+    assert_true cur test -d "$d/20260101-000000-aaaaaa1"; assert_false old test -d "$d/20260103-000000-aaaaaa3"
+    assert_eq 20260101-000000-aaaaaa1 "$(dp_current)" "current"
+    assert_eq aaaaaa8 "$(dp_rel_sha "$(dp_releases | head -n1)")" "newest first + sha"
+}
+test_build_timeout() {
+    _app private; DP_BUILD_TIMEOUT=1
+    _docker_reply() { [[ $* == *" build"* ]] && sleep 5; return 0; }
+    local t0=$SECONDS rc; dp_build /rel; rc=$?
+    assert_eq 124 "$rc" "timed out"; assert_true quick test $(( SECONDS - t0 )) -le 3
+}
+test_build_passes_exit_code() {
+    _app private; _docker_reply() { [[ $* == *" build"* ]] && return 3; return 0; }
+    dp_build /rel; assert_eq 3 "$?" "exit code"
+}
+test_health_ok_with_oneshot_exit0() {
+    _app private
+    _docker_reply() { [[ $1 == ps ]] && printf 'web|running|Up 3 seconds (healthy)\nmigrate|exited|Exited (0) 2 seconds ago\n'; return 0; }
+    _curl_reply() { printf 404; }
+    assert_true ok dp_health_wait /rel
+    assert_contains "$(cat "$T/docker.log")" "label=com.docker.compose.project=sm-shop" "project filter"
+}
+test_health_fails_on_exit_code() {
+    _app private
+    _docker_reply() { [[ $1 == ps ]] && printf 'web|exited|Exited (1) 1 second ago\n'; return 0; }
+    assert_false fails dp_health_wait /rel; assert_eq "service web exited (code 1)" "$DP_REASON" "reason"; assert_eq web "$DP_BAD_SERVICE" "svc"
+}
+test_health_fails_unhealthy() {
+    _app private
+    _docker_reply() { [[ $1 == ps ]] && printf 'web|running|Up 9 seconds (unhealthy)\n'; return 0; }
+    assert_false fails dp_health_wait /rel; assert_eq "service web is unhealthy" "$DP_REASON" "reason"
+}
+test_health_not_ready_in_time() {
+    _app private
+    _docker_reply() { [[ $1 == ps ]] && printf 'web|running|Up 1 second (health: starting)\n'; return 0; }
+    assert_false fails dp_health_wait /rel; assert_eq "not ready after 2 s" "$DP_REASON" "reason"
+}
+test_health_fails_on_500() {
+    _app private
+    _docker_reply() { [[ $1 == ps ]] && printf 'web|running|Up 3 seconds\n'; return 0; }
+    _curl_reply() { printf 502; }
+    assert_false fails dp_health_wait /rel; assert_contains "$DP_REASON" "no answer on port 18000/" "reason"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

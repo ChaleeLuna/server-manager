@@ -1,0 +1,117 @@
+# shellcheck shell=bash
+# =============================================================================
+#  47-deploy/release.sh - the runner's checkout, release folders, build, start
+#  and the health check
+# =============================================================================
+
+# dp_workspace  - where the app's runner checks the repo out
+dp_workspace() { local r=${APP_REPO#*/}; printf '%s/%s/_work/%s/%s' "$DP_RUNNER_DIR" "$APP_NAME" "$r" "$r"; }
+
+dp_git() { local d=$1; shift; git -c safe.directory='*' -C "$d" "$@"; }
+
+# dp_on_branch <ws>  - the checked-out commit is on origin/<APP_BRANCH>
+dp_on_branch() {
+    dp_git "$1" branch -r --contains HEAD 2>/dev/null | sed 's/^[ *]*//; s/ .*$//' | grep -qxF "origin/$APP_BRANCH"
+}
+
+dp_rel_dir()  { printf '%s/%s/releases' "$DP_SRV" "$APP_NAME"; }
+dp_releases() { ls -1 "$(dp_rel_dir)" 2>/dev/null | sort -r; }
+dp_current()  { local l; l=$(readlink "$DP_SRV/$APP_NAME/current" 2>/dev/null) && basename "$l"; }
+dp_set_current() { ln -sfn "$1" "$DP_SRV/$APP_NAME/current"; }
+dp_rel_sha()  { printf '%s' "${1##*-}"; }
+
+# dp_write_override <release>  - compose.server.yml for that release's services
+dp_write_override() {
+    local svcs d; d=$(dp_app_dir "$APP_NAME")
+    svcs=$(dp_services "$1")
+    grep -qxF "$APP_SERVICE" <<<"$svcs" || svcs=$(printf '%s\n%s' "$APP_SERVICE" "$svcs")
+    mkdir -p "$d"
+    # shellcheck disable=SC2086
+    dp_override_text $svcs >"$d/compose.server.yml"
+}
+
+# dp_release_new <ws> <sha>  - copies the checkout (no .git) + .env; prints the folder
+dp_release_new() {
+    local ws=$1 sha=$2 rel env
+    rel="$(dp_rel_dir)/$(date +%Y%m%d-%H%M%S)-${sha:0:7}"
+    mkdir -p "$rel" && chmod 755 "$rel" || return 1
+    tar -C "$ws" --exclude=.git -cf - . | tar -C "$rel" --no-same-owner -xf - || return 1
+    env="$(dp_app_dir "$APP_NAME")/.env"
+    rm -f "$rel/.env"
+    ( umask 077; if [[ -f $env ]]; then cat "$env"; fi >"$rel/.env" )
+    chmod 600 "$rel/.env"
+    dp_write_override "$rel"
+    echo "$rel"
+}
+
+# dp_trim_releases <keep_also>  - newest DP_KEEP + current + <keep_also> stay
+dp_trim_releases() {
+    local cur keep=$1 n=0 r
+    cur=$(dp_current)
+    while read -r r; do
+        [[ -n $r ]] || continue
+        n=$(( n + 1 ))
+        (( n <= DP_KEEP )) && continue
+        [[ $r == "$cur" || $r == "$keep" ]] && continue
+        rm -rf -- "$(dp_rel_dir)/${r:?}"
+    done < <(dp_releases)
+}
+
+# dp_build <release>  - 0, the build's exit code, or 124 after DP_BUILD_TIMEOUT s
+dp_build() {
+    local pid end rc
+    dp_compose "$1" build &
+    pid=$!
+    end=$(( SECONDS + DP_BUILD_TIMEOUT ))
+    while kill -0 "$pid" 2>/dev/null; do
+        if (( SECONDS >= end )); then
+            pkill -TERM -P "$pid" 2>/dev/null; kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+            echo "build stopped after $DP_BUILD_TIMEOUT s"; return 124
+        fi
+        sleep "${DP_POLL:-3}"; (( DP_POLL )) || sleep 0.1
+    done
+    wait "$pid"; rc=$?
+    return $rc
+}
+
+dp_up() { dp_compose "$1" up -d --remove-orphans; }
+
+dp_http_ok() {
+    local code
+    code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:$APP_LOCAL_PORT$APP_HEALTH_PATH" 2>/dev/null)
+    [[ $code =~ ^[0-9]{3}$ ]] && (( code >= 200 && code < 500 ))
+}
+
+# dp_health_wait <release>  - every container running (healthy when it has a check)
+# or done with exit 0, then the app's port answers; DP_WAIT seconds in all.
+# 1 + DP_REASON (+ DP_BAD_SERVICE) otherwise.
+dp_health_wait() {
+    local end=$(( SECONDS + DP_WAIT )) lines s state status code ready
+    DP_REASON="" DP_BAD_SERVICE=""
+    while :; do
+        ready=1
+        lines=$(docker ps -a --filter "label=com.docker.compose.project=sm-$APP_NAME" \
+                --format '{{.Label "com.docker.compose.service"}}|{{.State}}|{{.Status}}' 2>/dev/null)
+        [[ -n $lines ]] || ready=""
+        while IFS='|' read -r s state status; do
+            [[ -n $s ]] || continue
+            if [[ $state == exited || $state == dead ]]; then
+                code=$(sed -nE 's/.*Exited \(([0-9]+)\).*/\1/p' <<<"$status")
+                if [[ $code != 0 ]]; then DP_REASON="service $s exited (code ${code:-?})"; DP_BAD_SERVICE=$s; return 1; fi
+            elif [[ $status == *"(unhealthy)"* ]]; then
+                DP_REASON="service $s is unhealthy"; DP_BAD_SERVICE=$s; return 1
+            elif [[ $state != running || $status == *"health: starting"* ]]; then
+                ready=""
+            fi
+        done <<<"$lines"
+        if [[ -n $ready ]] && dp_http_ok; then return 0; fi
+        if (( SECONDS >= end )); then
+            if [[ -n $ready ]]; then DP_REASON="no answer on port $APP_LOCAL_PORT$APP_HEALTH_PATH"; DP_BAD_SERVICE=$APP_SERVICE
+            else DP_REASON="not ready after $DP_WAIT s"; fi
+            return 1
+        fi
+        sleep "${DP_POLL:-3}"; (( DP_POLL )) || sleep 0.1
+    done
+}
+
+dp_service_logs() { dp_compose "$1" logs --no-color --tail 5 "$2" 2>&1 | tail -n 5; }
