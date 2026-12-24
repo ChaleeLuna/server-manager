@@ -114,14 +114,14 @@ This server does not use systemd-resolved, so this tool cannot change DNS
 safely. Change it in your network config (/etc/netplan/*.yaml, or
 /etc/resolv.conf) or in your hosting panel."; return
     fi
-    c=$(ui_menu "DNS servers" "Now: $(dns_servers)
+    c=$(UI_NOTAGS=1 ui_menu "DNS servers" "Now: $(dns_servers)
 DNS turns names (google.com) into IP addresses. Your host's DNS is usually
 fine - change it only if lookups are slow or fail." \
-        cloudflare "Cloudflare  1.1.1.1  1.0.0.1  (fast, private)" \
-        google     "Google      8.8.8.8  8.8.4.4" \
-        quad9      "Quad9       9.9.9.9  (blocks known bad sites)" \
-        custom     "Type my own" \
-        default    "Back to the default (from the network / host)") || return
+        cloudflare "Cloudflare - 1.1.1.1 and 1.0.0.1 (fast, private)" \
+        google     "Google - 8.8.8.8 and 8.8.4.4" \
+        quad9      "Quad9 - 9.9.9.9 (blocks known bad sites)" \
+        custom     "My own - type the DNS server addresses myself" \
+        default    "Default - go back to the DNS the network / host gives") || return
     case $c in
         cloudflare) dns="1.1.1.1 1.0.0.1" ;;
         google)     dns="8.8.8.8 8.8.4.4" ;;
@@ -152,11 +152,11 @@ _mbps() { awk -v b="$1" 'BEGIN {printf "%.1f", b * 8 / 1000000}'; }
 
 speedtest_menu() {
     local c
-    c=$(ui_menu "Speed test" "Measures this SERVER's internet speed (not your own computer's).
+    c=$(UI_NOTAGS=1 ui_menu "Speed test" "Measures this SERVER's internet speed (not your own computer's).
 A test uses data: quick ~35 MB, full ~100-500 MB." \
-        quick "Quick test - Cloudflare, nothing to install" \
-        full  "Full test - speedtest.net (installs speedtest-cli if needed)" \
-        help  "What the numbers mean") || return
+        quick "Quick test - Cloudflare, about 35 MB, nothing to install" \
+        full  "Full test - speedtest.net, installs speedtest-cli if needed" \
+        help  "Help - what the numbers mean") || return
     case $c in
         quick) speedtest_quick ;;
         full)  speedtest_full ;;

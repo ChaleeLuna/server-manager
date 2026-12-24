@@ -8,16 +8,16 @@ source_module_files "$(dirname "${BASH_SOURCE[0]}")"
 network_menu() {
     local c
     while :; do
-        c=$(ui_menu "Network" "Interface: $(main_iface)   IP: $(hostname -I 2>/dev/null | awk '{print $1}')   Gateway: $(default_gw)
+        c=$(UI_NOTAGS=1 ui_menu "Network" "Interface: $(main_iface)   IP: $(hostname -I 2>/dev/null | awk '{print $1}')   Gateway: $(default_gw)
 DNS: $(dns_servers)" \
-            info     "Network information - IPs, public IP, routes" \
-            speed    "Speed test - download / upload / latency" \
-            check    "Internet check - find what is broken" \
-            ping     "Ping / trace a host" \
-            lookup   "DNS lookup - what IP a domain points to" \
-            dns      "DNS servers - change / reset" \
-            conns    "Network connections - who is connected" \
-            help     "Help") || return
+            info     "Network information - IPs, public IP, routes (only shows)" \
+            speed    "Speed test - download / upload speed of this server" \
+            check    "Internet check - tests step by step, finds what is broken" \
+            ping     "Ping / trace - can this server reach a host, and by what path" \
+            lookup   "DNS lookup - which IP a domain name points to" \
+            dns      "DNS servers - change or reset the name servers" \
+            conns    "Network connections - who is connected right now" \
+            help     "Help - what each item means") || return
         case $c in
             info)   network_info ;;
             speed)  speedtest_menu ;;

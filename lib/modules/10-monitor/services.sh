@@ -8,12 +8,12 @@ services_menu() {
     local c nf
     while :; do
         nf=$(failed_services | wc -l)
-        c=$(ui_menu "Services" "A service is a program that runs in the background (web server, database ...).
+        c=$(UI_NOTAGS=1 ui_menu "Services" "A service is a program that runs in the background (web server, database ...).
 Failed: $nf" \
-            failed  "Failed services ($nf) - see why and restart" \
-            running "Running services - restart / stop / logs" \
-            all     "All installed services - start / enable at boot" \
-            boot    "What slows down booting") || return
+            failed  "Failed services ($nf) - see why it failed, restart it" \
+            running "Running services - restart, stop or read the logs" \
+            all     "All installed services - start, stop, start at boot" \
+            boot    "Boot time - which services slow down booting (only shows)") || return
         case $c in
             failed)  services_list failed ;;
             running) services_list running ;;
@@ -48,15 +48,15 @@ service_actions() { # unit (without .service)
     while :; do
         active=$(systemctl is-active "$u" 2>/dev/null)
         enabled=$(systemctl is-enabled "$u" 2>/dev/null)
-        c=$(ui_menu "Service: $u" "$(systemctl show -p Description --value "$u" 2>/dev/null)
+        c=$(UI_NOTAGS=1 ui_menu "Service: $u" "$(systemctl show -p Description --value "$u" 2>/dev/null)
 Now: $active    At boot: $enabled" \
-            logs    "Show last log lines (why did it fail?)" \
-            status  "Show full status" \
-            restart "Restart" \
-            start   "Start" \
-            stop    "Stop" \
-            enable  "Start automatically at boot" \
-            disable "Do NOT start at boot") || return
+            logs    "Logs - last lines, often shows why it failed (only shows)" \
+            status  "Status - full systemctl status (only shows)" \
+            restart "Restart - stop it and start it again now" \
+            start   "Start - run it now" \
+            stop    "Stop - end it now (it still starts at boot if enabled)" \
+            enable  "Start at boot - turn automatic start ON" \
+            disable "No start at boot - turn automatic start OFF") || return
         case $c in
             logs)    journalctl -u "$u" -n 60 --no-pager 2>&1 | ui_text "Logs: $u" ;;
             status)  systemctl status "$u" --no-pager -l 2>&1 | ui_text "Status: $u" ;;

@@ -10,15 +10,16 @@ monitor_menu() {
     local c ram avail
     while :; do
         ram=$(ram_kb); avail=$(avail_kb)
-        c=$(ui_menu "Monitor" "Load $(load15) on $(cores) core(s)   RAM $(human_kb $(( ram - avail ))) / $(human_kb "$ram")   Disk / $(df -P / | awk 'NR == 2 {print $5}')
-Failed services: $(failed_services | wc -l)   Logged in: $(who | wc -l)" \
-            overview "Overview - everything on one screen (live mode: l)" \
-            top      "Top processes - who uses CPU / memory" \
-            kill     "Stop a process" \
-            ports    "Open ports - what listens, is it public, firewall" \
+        c=$(UI_NOTAGS=1 ui_menu "Monitor" "Load $(load15) on $(cores) core(s)   RAM $(human_kb $(( ram - avail ))) / $(human_kb "$ram")   Disk / $(df -P / | awk 'NR == 2 {print $5}')
+Failed services: $(failed_services | wc -l)   Logged in: $(who | wc -l)
+Everything here only shows, unless the item says otherwise. Start with: Overview" \
+            overview "Overview - CPU, RAM, disk, network on one screen (l = live)" \
+            top      "Top processes - programs using the most CPU / memory" \
+            kill     "Stop a process - pick a program and end it (asks first)" \
+            ports    "Open ports - what listens, public or not, firewall rule" \
             services "Services - status, logs, restart, start at boot" \
-            users    "Logged-in users - see / disconnect" \
-            htop     "htop - interactive process monitor" \
+            users    "Logged-in users - who is on now, disconnect a session" \
+            htop     "htop - live process viewer (offers to install it)" \
             help     "Help - how to read these numbers") || return
         case $c in
             overview) overview_page ;;

@@ -12,19 +12,19 @@ alerts_menu() {
         alerts_load
         if tg_load; then tg="connected (chat $TG_CHAT)"; else tg="NOT set up - start with 'Connect Telegram'"; fi
         if alerts_enabled; then state="ON, every $AL_INTERVAL min, last check $(alerts_last_run || echo "not yet")"; else state="OFF"; fi
-        c=$(ui_menu "Alerts" "Telegram: $tg
+        c=$(UI_NOTAGS=1 ui_menu "Alerts" "Telegram: $tg
 Alerts: $state   Active problems: $(alerts_active_count)" \
-            setup   "Connect Telegram (bot token + chat)" \
-            onoff   "Turn alerts $(alerts_enabled && echo OFF || echo ON)" \
-            test    "Send a test message" \
-            choose  "Choose what to alert on" \
-            limits  "Limits - disk %, RAM %, CPU load, repeat time" \
-            urls    "Websites to watch ($(wc -w <<<"$URLS"))" \
-            daily   "Daily report: ${DAILY_REPORT:-off}" \
-            check   "Check now (sends alerts if something is wrong)" \
-            active  "Active problems now" \
-            history "Alerts sent (history)" \
-            help    "Help - how it works") || return
+            setup   "Connect Telegram - bot token and the chat to send alerts to" \
+            onoff   "Turn alerts $(alerts_enabled && echo OFF || echo ON) - start or stop the checks" \
+            test    "Test message - send one to Telegram now" \
+            choose  "Choose alerts - what to watch: disk, RAM, SSH logins ..." \
+            limits  "Alert limits - disk %, RAM %, CPU load, repeat time" \
+            urls    "Websites to watch ($(wc -w <<<"$URLS")) - alert when a site is down" \
+            daily   "Daily report - one summary a day (now: ${DAILY_REPORT:-off})" \
+            check   "Check now - run every check, send alerts if needed" \
+            active  "Active problems - what is wrong right now (only shows)" \
+            history "History - alerts sent before (only shows)" \
+            help    "Help - how alerts work") || return
         case $c in
             setup)   tg_setup ;;
             onoff)   alerts_toggle ;;
@@ -77,7 +77,7 @@ Then press OK." || return
     chats=$(tg_find_chats)
     while read -r id name; do [[ -n $id ]] && items+=("$id" "$name"); done <<<"$chats"
     if (( ${#items[@]} )); then
-        chat=$(ui_menu "Telegram" "Send alerts to which chat?" "${items[@]}" manual "Type a chat id myself") || return
+        chat=$(ui_menu "Telegram" "Send alerts to which chat?" "${items[@]}" manual "Type the chat id myself (not in this list)") || return
     else
         ui_yesno "Telegram" "No message to the bot found yet.
 Did you press START / send a message? Choose Yes to type the chat id yourself,
@@ -125,7 +125,7 @@ alerts_toggle() {
 alerts_choose() {
     local sel k
     _on() { (( $1 )) && echo ON || echo OFF; }
-    sel=$(ui_checklist "Choose alerts" "Space = tick / untick, Enter = save." \
+    sel=$(UI_NOTAGS=1 ui_checklist "Choose alerts" "Space = tick / untick, Enter = save." \
         A_DISK     "Disk almost full (over ${DISK_PCT}%)"              "$(_on "$A_DISK")" \
         A_RAM      "RAM almost full (under ${RAM_FREE_PCT}% free)"     "$(_on "$A_RAM")" \
         A_CPU      "CPU overloaded (load over $LOAD_PER_CORE x cores)" "$(_on "$A_CPU")" \
@@ -148,13 +148,13 @@ alerts_choose() {
 alerts_limits() {
     local c v
     while :; do
-        c=$(ui_menu "Alert limits" "When should an alert be sent?" \
-            DISK_PCT      "Disk full alert at:        ${DISK_PCT}% used" \
-            RAM_FREE_PCT  "RAM alert when free under: ${RAM_FREE_PCT}%" \
-            LOAD_PER_CORE "CPU alert at load:         $LOAD_PER_CORE x number of cores" \
-            SWAP_PCT      "Swap alert at:             ${SWAP_PCT}% used" \
-            SSHFAIL_COUNT "Failed SSH logins:         $SSHFAIL_COUNT within $AL_INTERVAL min" \
-            REPEAT_HOURS  "Remind every:              $REPEAT_HOURS hours while a problem lasts (0 = never)") || return
+        c=$(UI_NOTAGS=1 ui_menu "Alert limits" "When should an alert be sent?" \
+            DISK_PCT      "Disk limit - alert when the disk is over ${DISK_PCT}% used" \
+            RAM_FREE_PCT  "RAM limit - alert when free RAM is under ${RAM_FREE_PCT}%" \
+            LOAD_PER_CORE "CPU limit - alert when load is over $LOAD_PER_CORE x cores" \
+            SWAP_PCT      "Swap limit - alert when swap is over ${SWAP_PCT}% used" \
+            SSHFAIL_COUNT "SSH login limit - $SSHFAIL_COUNT failed logins in $AL_INTERVAL min" \
+            REPEAT_HOURS  "Reminder - every $REPEAT_HOURS h while it lasts (0 = never)") || return
         v=$(ui_input "Alert limits" "New value for $c (now ${!c}):" "${!c}") || continue
         case $c in
             LOAD_PER_CORE) [[ $v =~ ^[0-9]{1,2}(\.[0-9])?$ && $v != 0 ]] || { ui_msg "Limits" "Use a number like 1.5 or 2"; continue; } ;;
@@ -167,10 +167,10 @@ alerts_limits() {
 
 alerts_urls() {
     local c u items=() rest
-    for u in $URLS; do items+=("$u" "remove"); done
+    for u in $URLS; do items+=("$u" "Stop watching this address"); done
     c=$(ui_menu "Websites to watch" "Each check opens these addresses. No answer or an error (HTTP 4xx/5xx)
 twice in a row = alert 'Website DOWN', and 'resolved' when it is back." \
-        "${items[@]}" add "Add a website") || return
+        "${items[@]}" add "Add a website to watch") || return
     if [[ $c == add ]]; then
         u=$(ui_input "Watch a website" "Full address, e.g. https://example.com/health" "https://") || return
         [[ $u =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/?=\&+@#-]*)?$ ]] || { ui_msg "Websites" "Invalid address."; return; }

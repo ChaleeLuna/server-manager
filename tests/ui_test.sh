@@ -128,4 +128,12 @@ test_checker_reads_past_header_ending_in_paren() {
     assert_contains "$(notag_long_descriptions "$T/lib")" "m.sh:4:" "item after a header ending in )"
 }
 
+test_notags_monitor_network_alerts() {
+    assert_notags /src/lib/modules/10-monitor/module.sh "Monitor"
+    assert_notags /src/lib/modules/10-monitor/services.sh "Services" 'Service: $u'
+    assert_notags /src/lib/modules/15-network/module.sh "Network"
+    assert_notags /src/lib/modules/15-network/network.sh "DNS servers" "Speed test"
+    assert_notags /src/lib/modules/12-alerts/module.sh "Alerts" "Choose alerts" "Alert limits"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
