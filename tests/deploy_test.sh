@@ -172,4 +172,95 @@ test_compose_argv() {
     assert_contains "$(cat "$T/docker.log")" "docker compose -p sm-shop --project-directory /rel -f /rel/docker-compose.prod.yml -f $DP_APPS_DIR/shop/compose.server.yml up -d" "argv"
 }
 
+# --- Task 3: Cloudflare -----------------------------------------------------------------
+test_cf_token_not_in_argv() {
+    CF_TOKEN=secret123456; _curl_reply() { echo '{"success":true,"result":[]}'; }
+    dp_cf_api GET /zones >/dev/null
+    assert_not_contains "$(cat "$T/curl.log")" secret123456 "token not in argv"
+    assert_contains "$(cat "$T/curl.log")" "https://api.cloudflare.com/client/v4/zones" "url"
+}
+test_cf_api_error_message() {
+    _curl_reply() { echo '{"success":false,"errors":[{"message":"Invalid API Token"}]}'; }
+    assert_false fails dp_cf_api GET /zones; assert_eq "Invalid API Token" "$DP_CF_ERROR" "error"
+}
+test_cf_api_retries_once_on_network_error() {
+    _curl_reply() { echo x >>"$T/tries"; return 6; }
+    assert_false fails dp_cf_api GET /zones
+    assert_eq 2 "$(wc -l <"$T/tries")" "two tries"; assert_eq "no answer from Cloudflare" "$DP_CF_ERROR" "error"
+}
+test_cf_zone_for_longest_match() {
+    _curl_reply() { echo '{"success":true,"result":[{"id":"z1","name":"example.com"},{"id":"z2","name":"app.example.com"}]}'; }
+    assert_eq z2 "$(dp_cf_zone_for a.app.example.com)" "longest"; assert_eq z1 "$(dp_cf_zone_for example.com)" "apex"
+    assert_false none dp_cf_zone_for example.org
+    assert_false notsuffix dp_cf_zone_for badexample.com
+}
+test_cf_connect_bad_token_keeps_old_conf() {
+    printf 'CF_TOKEN=old\nCF_TUNNEL_ID=t1\n' >"$DP_CF_CONF"
+    _curl_reply() { echo '{"success":false,"errors":[{"message":"Invalid API Token"}]}'; }
+    assert_false fails dp_cf_connect newtoken
+    assert_contains "$(cat "$DP_CF_CONF")" CF_TOKEN=old "old conf kept"
+}
+test_cf_connect_creates_tunnel_and_starts_cloudflared() {
+    _curl_reply() { case "$*" in
+        *tokens/verify*) echo '{"success":true,"result":{"status":"active"}}';;
+        *"/zones?"*) echo '{"success":true,"result":[{"id":"z1","name":"example.com","account":{"id":"acc1"}}]}';;
+        *"cfd_tunnel?name"*) echo '{"success":true,"result":[]}';;
+        *"-X POST"*cfd_tunnel*) echo '{"success":true,"result":{"id":"tun1"}}';;
+        *cfd_tunnel/tun1/token*) echo '{"success":true,"result":"RUNTOKEN123"}';;
+        *) echo '{"success":true,"result":{}}';; esac; }
+    assert_true ok dp_cf_connect newtoken
+    dp_cf_load
+    assert_eq acc1 "$CF_ACCOUNT" "account"; assert_eq tun1 "$CF_TUNNEL_ID" "tunnel"
+    assert_eq "TUNNEL_TOKEN=RUNTOKEN123" "$(cat "$DP_CFD_DIR/tunnel.env")" "run token"
+    assert_eq 600 "$(stat -c %a "$DP_CFD_DIR/tunnel.env")" "env mode"; assert_eq 600 "$(stat -c %a "$DP_CF_CONF")" "conf mode"
+    assert_contains "$(cat "$DP_CFD_DIR/compose.yml")" "container_name: server-manager-cloudflared" "compose"
+    assert_contains "$(cat "$T/docker.log")" "up -d" "started"
+}
+test_cf_connect_no_zones() {
+    _curl_reply() { case "$*" in *tokens/verify*) echo '{"success":true,"result":{}}';; *) echo '{"success":true,"result":[]}';; esac; }
+    assert_false fails dp_cf_connect tok; assert_contains "$DP_CF_ERROR" "sees no domain" "msg"
+}
+test_cf_ingress_lists_public_apps_only() {
+    _mkapp a public a.example.com 3000; _mkapp b private "" 4000; _mkapp c public c.example.com 80; _mkapp d public "" 81
+    local j; j=$(dp_cf_ingress_json)
+    assert_eq '["a.example.com","c.example.com"]' "$(jq -c '[.config.ingress[].hostname|select(.)]' <<<"$j")" "hosts"
+    assert_eq "http://app-a:3000" "$(jq -r '.config.ingress[0].service' <<<"$j")" "service"
+    assert_eq "http_status:404" "$(jq -r '.config.ingress[-1].service' <<<"$j")" "catch-all"
+}
+_dns_reply() { # content of the existing record ('' = none)
+    DNS_CONTENT=$1
+    _curl_reply() { case "$*" in *"/zones?"*) echo '{"success":true,"result":[{"id":"z1","name":"example.com"}]}';;
+        *"dns_records?name"*) if [[ -n $DNS_CONTENT ]]; then echo "{\"success\":true,\"result\":[{\"id\":\"r1\",\"content\":\"$DNS_CONTENT\"}]}"; else echo '{"success":true,"result":[]}'; fi;;
+        *) echo '{"success":true,"result":{}}';; esac; }
+}
+test_dns_refuses_foreign_record() {
+    CF_TUNNEL_ID=t1; _dns_reply 1.2.3.4
+    assert_false refused dp_cf_dns_add shop.example.com
+    assert_not_contains "$(cat "$T/curl.log")" "-X POST" "no create"; assert_not_contains "$(cat "$T/curl.log")" "-X PUT" "no overwrite"
+    assert_contains "$DP_CF_ERROR" "already exists and points elsewhere" "msg"
+}
+test_dns_add_creates_cname() {
+    CF_TUNNEL_ID=t1; _dns_reply ""
+    assert_true ok dp_cf_dns_add shop.example.com
+    assert_contains "$(cat "$T/curl.log")" "-X POST" "created"
+}
+test_dns_add_ours_is_ok() {
+    CF_TUNNEL_ID=t1; _dns_reply t1.cfargotunnel.com
+    assert_true ok dp_cf_dns_add shop.example.com; assert_not_contains "$(cat "$T/curl.log")" "-X POST" "nothing new"
+}
+test_dns_del_only_ours() {
+    CF_TUNNEL_ID=t1; _dns_reply other.cfargotunnel.com
+    dp_cf_dns_del shop.example.com
+    assert_not_contains "$(cat "$T/curl.log")" "-X DELETE" "foreign record kept"
+    : >"$T/curl.log"; _dns_reply t1.cfargotunnel.com
+    dp_cf_dns_del shop.example.com
+    assert_contains "$(cat "$T/curl.log")" "-X DELETE" "ours deleted"
+}
+test_quick_link_reads_url() {
+    _mkapp shop public "" 3000; dp_app_load shop
+    _docker_reply() { [[ $1 == logs ]] && echo "INF |  https://blue-cat-12.trycloudflare.com  |"; return 0; }
+    assert_eq https://blue-cat-12.trycloudflare.com "$(dp_quick_start shop)" "url"
+    assert_contains "$(cat "$T/docker.log")" "--network server-manager-web cloudflare/cloudflared:latest tunnel --no-autoupdate --url http://app-shop:3000" "run"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
