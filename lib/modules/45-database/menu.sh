@@ -162,8 +162,10 @@ db_restore_menu() {
         new  "New name - restore next to it, to look before replacing") || return
     if [[ $c == same ]]; then target=$(db_dump_dbname "$name")
     else target=$(ui_input "Restore into" "Name of the new database:" "$(db_dump_dbname "$name")_restored") || return; fi
+    db_valid_name "$target" || { ui_msg "Restore" "Names use small letters, digits and _ (start with a letter)."; return; }
     ui_yesno "Restore" "Restore $name into database '$target'?
-$(db_db_exists "$target" && echo "'$target' exists: it is backed up, then replaced.")" || return
+$(db_db_exists "$target" && echo "'$target' exists: it is backed up first and replaced only if the
+restore works. Apps using it are disconnected - stop them first.")" || return
     if [[ $from == drive ]]; then db_restore_from_drive "$name" "$target"; else db_restore "$DB_BACKUP_DIR/$name" "$target"; fi \
         && ui_msg "Restore" "Done: $name is now in database '$target'."
 }
@@ -215,17 +217,24 @@ Backups are copied here after each backup run (not encrypted)." \
 # --- Upgrade -----------------------------------------------------------------------
 # db_upgrade_to <image>  - only postgres images of the same major version
 db_upgrade_to() {
-    local img="$1" cur new
-    [[ $img =~ ^postgres:([0-9]+)([.][0-9]+)?(-[a-z0-9]+)?$ ]] || { ui_msg "Upgrade" "Use an image like postgres:17.4"; return 1; }
-    new=${BASH_REMATCH[1]}
-    cur=$(sed -E 's/^postgres:([0-9]+).*/\1/' <<<"$DB_IMAGE")
+    local img="$1" cur new curv newv re='^postgres:([0-9]+)([.][0-9]+)?(-[a-z0-9]+)?$'
+    [[ $img =~ $re ]] || { ui_msg "Upgrade" "Use an image like postgres:17.4"; return 1; }
+    new=${BASH_REMATCH[1]} newv=${BASH_REMATCH[3]}
+    [[ $DB_IMAGE =~ $re ]] && cur=${BASH_REMATCH[1]} curv=${BASH_REMATCH[3]}
+    if [[ $newv != "$curv" ]]; then
+        ui_msg "Upgrade" "$img is a different kind of image than $DB_IMAGE (e.g. alpine vs debian).
+The data folder may not be compatible. Nothing changed."
+        return 1
+    fi
     if [[ $new != "$cur" ]]; then
         ui_msg "Upgrade" "Moving from PostgreSQL $cur to $new needs dump and restore (the data files
 are not compatible). See Help: UPGRADE. Nothing changed."
         return 1
     fi
+    ui_info "Upgrade" "Downloading $img..."
+    docker pull "$img" >/dev/null 2>&1 || { ui_msg "Upgrade" "Could not download $img (is the tag right?). Nothing changed."; return 1; }
     DB_IMAGE=$img; db_compose_text >"$DB_COMPOSE"; db_save
-    ui_info "Upgrade" "Downloading $img and restarting..."
+    ui_info "Upgrade" "Restarting with $img..."
     if db_compose pull >/dev/null 2>&1 && db_compose up -d >/dev/null 2>&1 && db_wait_healthy; then
         log "database: upgraded to $img"; return 0
     fi

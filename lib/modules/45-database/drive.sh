@@ -43,17 +43,20 @@ db_drive_connect() {
         return 1
     fi
     mkdir -p "$CONF_DIR"
-    ( umask 077; printf '[gdrive]\ntype = drive\nscope = drive\ntoken = %s\n' "$tok" >"$DB_RCLONE_CONF" )
-    chmod 600 "$DB_RCLONE_CONF"
+    local new="$DB_RCLONE_CONF.new"          # tested first: a bad token never replaces a working one
+    ( umask 077; printf '[gdrive]\ntype = drive\nscope = drive\ntoken = %s\n' "$tok" >"$new" )
+    chmod 600 "$new"
     ui_info "Google Drive" "Testing the connection..."
-    if db_rclone lsd gdrive: >/dev/null 2>&1; then
+    if rclone --config "$new" lsd gdrive: >/dev/null 2>&1; then
+        mv -f "$new" "$DB_RCLONE_CONF"
         log "database: Google Drive connected"
         ui_msg "Google Drive" "Connected. Backups will be copied to:  $DB_DRIVE_DIR"
         return 0
     fi
-    rm -f "$DB_RCLONE_CONF"
+    rm -f "$new"
     log "FAIL database: Google Drive test"
-    ui_msg "Google Drive" "Google Drive did not answer with this token. Run rclone authorize \"drive\" again and paste the new line."
+    ui_msg "Google Drive" "Google Drive did not answer with this token. Run rclone authorize \"drive\" again and paste the new line.$(db_drive_ready && echo "
+The connection that worked before is kept.")"
     return 1
 }
 
@@ -90,7 +93,7 @@ db_drive_trim() {
     list=$(db_rclone lsf --format p --files-only "gdrive:$DB_DRIVE_DIR" 2>/dev/null) || return 1
     for key in $(sed -nE "s/^(.+)_${DB_STAMP_RE}\.(dump|sql)$/\1/p" <<<"$list" | sort -u); do
         grep -E "^${key}_${DB_STAMP_RE}\.(dump|sql)$" <<<"$list" | sort -r | tail -n +$(( DB_KEEP_DRIVE + 1 )) |
-            while read -r f; do db_rclone deletefile "gdrive:$DB_DRIVE_DIR/$f" >/dev/null 2>&1; done
+            while read -r f; do db_rclone deletefile --drive-use-trash=false "gdrive:$DB_DRIVE_DIR/$f" >/dev/null 2>&1; done
     done
 }
 

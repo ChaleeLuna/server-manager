@@ -11,8 +11,8 @@ db_list_dbs() {
 db_list_users() {
     db_sql <<<"SELECT rolname FROM pg_roles WHERE rolname <> 'postgres' AND rolname NOT LIKE 'pg\_%' ORDER BY 1;"
 }
-db_db_exists()   { [[ -n $(db_sql <<<"SELECT 1 FROM pg_database WHERE datname = '$1';") ]]; }
-db_user_exists() { [[ -n $(db_sql <<<"SELECT 1 FROM pg_roles WHERE rolname = '$1';") ]]; }
+db_db_exists()   { db_valid_name "$1" || return 1; [[ -n $(db_sql <<<"SELECT 1 FROM pg_database WHERE datname = '$1';") ]]; }
+db_user_exists() { db_valid_name "$1" || return 1; [[ -n $(db_sql <<<"SELECT 1 FROM pg_roles WHERE rolname = '$1';") ]]; }
 
 # letters and digits only, so it can go into a postgresql:// URL as it is
 db_new_password() {
@@ -56,8 +56,7 @@ db_create_db() { # name [owner]
 db_drop_db() {
     db_valid_name "$1" || return 1
     if db_sql >/dev/null 2>&1 <<EOF
-SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$1' AND pid <> pg_backend_pid();
-DROP DATABASE $1;
+DROP DATABASE $1 WITH (FORCE);
 EOF
     then log "database: deleted database $1"; return 0; fi
     log "FAIL database: delete database $1"; return 1
@@ -84,7 +83,7 @@ db_create_user() {
             db_sql >/dev/null 2>&1 <<<"$sql" && db_sql "$d" >/dev/null 2>&1 <<<"GRANT ALL ON SCHEMA public TO $u;"
         else
             db_sql >/dev/null 2>&1 <<<"CREATE DATABASE $d OWNER $u;"
-        fi || { db_notify fail "Create database user FAILED: $u (rights on $d)"
+        fi && db_sql >/dev/null 2>&1 <<<"REVOKE CONNECT ON DATABASE $d FROM PUBLIC; GRANT CONNECT ON DATABASE $d TO $u;" || { db_notify fail "Create database user FAILED: $u (rights on $d)"
                  ui_msg "Database" "User $u was created, but giving it database $d failed."; }
     fi
     db_creds_set "$u" "${d:--}" "$p"

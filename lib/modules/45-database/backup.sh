@@ -58,7 +58,11 @@ _db_backup_locked() {
     local dbs d f stamp need free ok=() bad=() files=() size drive="not set up" msg rc=0
     stamp=$(date +%F_%H%M%S)
     mkdir -p "$DB_BACKUP_DIR"; chmod 700 "$DB_BACKUP_DIR"
-    if [[ -n ${1:-} ]]; then dbs=$1; else dbs=$(db_list_dbs 2>/dev/null); fi
+    if ! db_installed || ! db_have_docker || [[ $(db_state) != healthy ]]; then
+        _db_fail_run "PostgreSQL is not running"; return 1
+    fi
+    if [[ -n ${1:-} ]]; then dbs=$1
+    else dbs=$(db_list_dbs 2>/dev/null) || { _db_fail_run "could not list the databases"; return 1; }; fi
 
     need=$(db_sql 2>/dev/null <<<"SELECT sum(pg_database_size(datname)) FROM pg_database WHERE NOT datistemplate;")
     free=$(df -PB1 "$DB_BACKUP_DIR" | awk 'NR == 2 {print $4}')
@@ -104,6 +108,11 @@ _db_backup_locked() {
     log "database: $msg"
     [[ -n ${DB_QUIET:-} ]] && echo "$msg"
     return $rc
+}
+
+_db_fail_run() { # reason
+    _db_last "FAILED" "$1"; db_notify fail "Backup FAILED: $1"; log "FAIL database: backup: $1"
+    _db_say "Backup" "Backup FAILED: $1"
 }
 
 _db_last() { echo "$(date '+%F %H:%M') $1 $2" >"$STATE_DIR/db-last-backup"; }

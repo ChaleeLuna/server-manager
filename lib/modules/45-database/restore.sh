@@ -14,9 +14,12 @@ db_dump_owner() {
 }
 
 # db_restore <dumpfile> <target_db>
+# Restores into <target>_restoring; only when that worked is the old database
+# (backed up first) replaced, so a failed restore leaves it unchanged.
 db_restore() {
-    local f="$1" d="$2" name owner p
+    local f="$1" d="$2" name owner p tmp errlog="$STATE_DIR/db-restore.log"
     name=${f##*/}
+    tmp="${d:0:50}_restoring"
     db_valid_name "$d" || { ui_msg "Restore" "Database names use small letters, digits and _."; return 1; }
     [[ -s $f ]] || { ui_msg "Restore" "Backup file not found: $f"; return 1; }
     owner=$(db_dump_owner "$f")
@@ -28,19 +31,15 @@ db_restore() {
             ui_msg "Restore" "Could not back up $d first - nothing changed."
             return 1
         fi
-        if ! db_drop_db "$d"; then
-            db_notify fail "Restore FAILED: $d - could not replace it"
-            ui_msg "Restore" "Could not remove the old $d (a backup of it was just made)."
-            return 1
-        fi
     fi
+    db_db_exists "$tmp" && db_drop_db "$tmp"        # left over from an earlier try
 
     if [[ $owner != postgres ]] && ! db_user_exists "$owner"; then
         p=$(db_new_password)
         if db_sql >/dev/null 2>&1 <<<"CREATE ROLE $owner LOGIN PASSWORD '$p';"; then
             db_creds_set "$owner" "$d" "$p"
             log "database: restore created user $owner"
-            ui_msg "Restore" "The backup belongs to user '$owner', who did not exist here. It was created:
+            ui_text "Restore" <<<"The backup belongs to user '$owner', who did not exist here. It was created:
   user $owner   password $p
 (saved - see DB users > Show connection info)"
         else
@@ -49,15 +48,26 @@ db_restore() {
     fi
 
     ui_info "Restore" "Restoring $name into $d..."
-    if db_sql >/dev/null 2>&1 <<<"CREATE DATABASE $d OWNER $owner;" \
-       && docker exec -i "$DB_CT" pg_restore -U postgres --no-owner --role="$owner" -d "$d" <"$f" >/dev/null 2>&1; then
-        log "database: restored $name into $d"
-        db_notify ok "Restore OK: $name into $d"
-        return 0
+    if db_sql >/dev/null 2>&1 <<<"CREATE DATABASE $tmp OWNER $owner;" \
+       && docker exec -i "$DB_CT" pg_restore -U postgres --no-owner --no-privileges --role="$owner" -d "$tmp" \
+              <"$f" >/dev/null 2>"$errlog"; then
+        if { ! db_db_exists "$d" || db_drop_db "$d"; } \
+           && db_sql >/dev/null 2>&1 <<<"ALTER DATABASE $tmp RENAME TO $d;"; then
+            log "database: restored $name into $d"
+            db_notify ok "Restore OK: $name into $d"
+            return 0
+        fi
+        log "FAIL database: restore $name - could not swap $tmp into $d"
+        db_notify fail "Restore FAILED: $d - could not replace it (the restored data is in $tmp)"
+        ui_msg "Restore" "The backup was restored into $tmp, but $d could not be replaced
+(is an app still connected?). Stop the apps and try again."
+        return 1
     fi
+    db_db_exists "$tmp" && db_drop_db "$tmp"
     log "FAIL database: restore $name into $d"
     db_notify fail "Restore FAILED: $d - $name could not be restored"
-    ui_msg "Restore" "Restoring $name into $d failed. See: docker logs $DB_CT"
+    { echo "Restoring $name failed. Database $d is unchanged."
+      echo; echo "Last lines from pg_restore ($errlog):"; tail -n 15 "$errlog" 2>/dev/null; } | ui_text "Restore"
     return 1
 }
 

@@ -212,6 +212,7 @@ _fake_pg() {
                 [[ " ${DUMP_FAIL:-} " == *" $d "* ]] && { echo "pg_dump: error" >&2; return 1; }
                 head -c "${DUMP_BYTES:-100}" /dev/zero | tr '\0' x; return 0 ;;
             *"pg_dumpall"*) echo "CREATE ROLE shop;"; return 0 ;;
+            "inspect "*) echo "${PG_STATE-healthy}"; return 0 ;;
             *"pg_restore --list"*) return "${LIST_RC:-0}" ;;
             *" -i "*)
                 case $(cat "$T/last_stdin") in
@@ -223,7 +224,7 @@ _fake_pg() {
         return 0
     }
     tg_load() { return 0; }
-    db_load
+    db_load; mkdir -p "$DB_DIR"; db_compose_text >"$DB_COMPOSE"
 }
 _old_dumps() { local d; for d in 01 02 03; do : >"$DB_BACKUP_DIR/$1_2026-12-${d}_0300.dump"; done; }
 
@@ -324,7 +325,7 @@ test_drive_trim_keeps_newest() {
     db_load; DB_KEEP_DRIVE=2
     _rclone_reply() { [[ $* == *"lsf --format p"* ]] && printf '%s\n' shop_2026-12-01_0300.dump shop_2026-12-02_0300.dump shop_2026-12-03_0300.dump other_2026-12-01_0300.dump; return 0; }
     db_drive_trim
-    assert_true "oldest shop deleted" grep -q "deletefile gdrive:$DB_DRIVE_DIR/shop_2026-12-01_0300.dump" "$T/rclone.log"
+    assert_true "oldest shop deleted" grep -q "deletefile --drive-use-trash=false gdrive:$DB_DRIVE_DIR/shop_2026-12-01_0300.dump" "$T/rclone.log"
     assert_eq 1 "$(grep -c deletefile "$T/rclone.log")" "only one deleted"
 }
 test_backup_with_drive_ok_message() {
@@ -387,8 +388,24 @@ test_restore_aborts_if_backup_fails() {
 test_restore_terminates_connections() {
     _fake_restore
     db_restore "$RF" shop
-    local k d; k=$(_line "pg_terminate_backend"); d=$(_line "DROP DATABASE shop")
-    assert_true "terminate before drop" test "${k:-99}" -lt "${d:-0}"
+    assert_contains "$(cat "$T/sql.log")" "DROP DATABASE shop WITH (FORCE)" "apps are disconnected by the drop"
+    local r d; r=$(_line "pg_restore -U postgres"); d=$(_line "DROP DATABASE shop WITH")
+    assert_true "old one dropped only after the restore worked" test "${r:-99}" -lt "${d:-0}"
+    assert_contains "$(cat "$T/sql.log")" "ALTER DATABASE shop_restoring RENAME TO shop" "renamed"
+}
+test_restore_failure_keeps_original() {
+    _fake_restore; RESTORE_RC=1
+    db_restore "$RF" shop; assert_eq 1 $? "failed"
+    assert_false "original kept" grep -q "DROP DATABASE shop WITH" "$T/sql.log"
+    assert_contains "$(cat "$T/sql.log")" "DROP DATABASE shop_restoring" "temporary removed"
+    assert_contains "$(cat "$T/ui.log")" "unchanged" "says the old data is still there"
+}
+test_restore_new_owner_password_not_in_msgbox() {
+    _fake_restore; OWNER_EXISTS=0
+    db_restore "$RF" shop
+    local p; p=$(awk '$1 == "shop" {print $3}' "$DB_CREDS")
+    assert_false "not in a message box (argv)" grep -A3 "^MSG" "$T/ui.log" | grep -qF -- "$p"
+    assert_contains "$(cat "$T/ui.log")" "TEXT Restore" "shown in a text screen"
 }
 test_restore_creates_missing_owner() {
     _fake_restore; OWNER_EXISTS=0
@@ -402,7 +419,8 @@ test_restore_new_name_no_drop() {
     db_restore "$RF" shop_copy; assert_eq 0 $? "restored"
     assert_false "no drop" grep -q "DROP DATABASE" "$T/all.log"
     assert_false "no backup of a new db" grep -q "pg_dump -U postgres -Fc shop_copy" "$T/all.log"
-    assert_contains "$(cat "$T/sql.log")" "CREATE DATABASE shop_copy OWNER shop" "created"
+    assert_contains "$(cat "$T/sql.log")" "CREATE DATABASE shop_copy_restoring OWNER shop" "created"
+    assert_contains "$(cat "$T/sql.log")" "ALTER DATABASE shop_copy_restoring RENAME TO shop_copy" "renamed"
 }
 test_restore_failure_telegram() {
     _fake_restore; TARGET_EXISTS=0; RESTORE_RC=1
@@ -446,6 +464,55 @@ test_delete_db_wrong_name_keeps_it() {
 }
 test_restore_default_target_from_file_name() {
     assert_eq shop_old "$(db_dump_dbname shop_old_2026-12-01_030000.dump)" "name"
+}
+
+# --- final review fixes -------------------------------------------------------------------
+test_backup_fails_when_postgres_down() {
+    _fake_pg; DB_LIST="shop"; PG_STATE=""
+    db_backup_run; assert_eq 1 $? "failed"
+    assert_contains "$(cat "$T/tg.log")" "❌ Backup FAILED: PostgreSQL is not running" "telegram"
+    assert_false "no OK" grep -q "Backup OK" "$T/tg.log"
+    assert_contains "$(cat "$STATE_DIR/db-last-backup")" "FAILED" "last backup line"
+}
+test_backup_fails_when_listing_fails() {
+    _fake_pg; db_list_dbs() { return 1; }
+    db_backup_run; assert_eq 1 $? "failed"
+    assert_contains "$(cat "$T/tg.log")" "❌ Backup FAILED" "telegram"
+}
+test_exists_helpers_refuse_bad_names() {
+    db_db_exists "x'; DROP DATABASE shop; --"; assert_eq 1 $? "db"
+    db_user_exists "bob's"; assert_eq 1 $? "user"
+    assert_false "no sql sent" test -s "$T/sql.log"
+}
+test_upgrade_failed_pull_changes_nothing() {
+    db_load; DB_IMAGE=postgres:17; db_save; mkdir -p "$DB_DIR"; db_compose_text >"$DB_COMPOSE"
+    _docker_reply() { [[ $* == *pull* ]] && return 1; echo healthy; }
+    db_upgrade_to postgres:17.99; assert_eq 1 $? "failed"
+    db_load; assert_eq postgres:17 "$DB_IMAGE" "setting unchanged"
+    assert_true "compose unchanged" grep -q "image: postgres:17$" "$DB_COMPOSE"
+}
+test_upgrade_refuses_other_variant() {
+    db_load; DB_IMAGE=postgres:17
+    db_upgrade_to postgres:17-alpine; assert_eq 1 $? "refused"
+}
+test_drive_bad_token_keeps_working_conf() {
+    _drive_on; local before; before=$(cat "$DB_RCLONE_CONF")
+    ANSWERS='{"access_token":"a1","refresh_token":"r1"}'; RCLONE_RC=1
+    db_drive_connect; assert_eq 1 $? "failed"
+    assert_eq "$before" "$(cat "$DB_RCLONE_CONF" 2>/dev/null)" "old connection kept"
+}
+test_healthcheck_uses_tcp() {
+    db_load; assert_contains "$(db_compose_text)" "pg_isready -h 127.0.0.1 -U postgres" "tcp check"
+}
+test_user_db_not_open_to_everyone() {
+    db_create_user shop shop >/dev/null
+    assert_contains "$(cat "$T/sql.log")" "REVOKE CONNECT ON DATABASE shop FROM PUBLIC" "revoked"
+}
+test_drive_trim_skips_trash() {
+    db_load; DB_KEEP_DRIVE=1
+    _rclone_reply() { [[ $* == *"lsf --format p"* ]] && printf '%s\n' a_2026-12-01_0300.dump a_2026-12-02_0300.dump; return 0; }
+    db_drive_trim
+    assert_true "no trash" grep -q -- "--drive-use-trash=false" "$T/rclone.log"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
