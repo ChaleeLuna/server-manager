@@ -10,7 +10,10 @@ assert_false()    { local l="$1"; shift; ! "$@" || _fail "$l: command succeeded:
 # run_tests [name]  - every test_* function (or one) in its own subshell after setup_env
 run_tests() {
     local names t n=0 bad=0
-    if [[ -n ${1:-} ]]; then names=$1; else names=$(declare -F | awk '$3 ~ /^test_/ {print $3}'); fi
+    if [[ -n ${1:-} ]]; then
+        declare -F "$1" >/dev/null || return 0      # the test lives in another file
+        names=$1
+    else names=$(declare -F | awk '$3 ~ /^test_/ {print $3}'); fi
     for t in $names; do
         n=$(( n + 1 ))
         if ( setup_env; "$t"; exit $(( FAILS > 0 )) ); then echo "ok   $t"; else echo "FAIL $t"; bad=$(( bad + 1 )); fi

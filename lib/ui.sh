@@ -90,12 +90,19 @@ ui_password() {
     _box --title "$1" --passwordbox "$2" "$n" "$W"
 }
 
+# UI_NOTAGS=1 before ui_menu / ui_checklist hides the tag column: only the text
+# shows, so it can be longer. The chosen tag is returned as before.
+_notags() { [[ ${UI_NOTAGS:-} == 1 ]] || return 1; case $UI in dialog) echo --no-tags ;; *) echo --notags ;; esac; }
+# plain mode reads the answer from the terminal (stdin when there is none, as in tests)
+_tty_in() { if { : </dev/tty; } 2>/dev/null; then echo /dev/tty; else echo /dev/stdin; fi; }
+
 # ui_menu title text tag item [tag item ...]   -> chosen tag
 ui_menu() {
     local title="$1" text="$2"; shift 2
     term_size
-    local maxtag=0 i t avail items=()
+    local maxtag=0 i t avail items=() nt
     for (( i = 1; i <= $#; i += 2 )); do t=${!i}; (( ${#t} > maxtag )) && maxtag=${#t}; done
+    nt=$(_notags) && maxtag=0
 
     if [[ $UI == plain ]]; then
         local tags=() c n=1
@@ -104,11 +111,12 @@ ui_menu() {
         printf '%s\n' "$text" | fold -s -w $(( COLS - 1 )) >&2
         while (( $# >= 2 )); do
             tags+=("$1")
-            printf ' %3d) %-*s  %s\n' "$n" "$maxtag" "$1" "$(_fit "$2" "$avail")" >&2
+            if [[ -n $nt ]]; then printf ' %3d) %s\n' "$n" "$(_fit "$2" "$avail")" >&2
+            else printf ' %3d) %-*s  %s\n' "$n" "$maxtag" "$1" "$(_fit "$2" "$avail")" >&2; fi
             shift 2; (( n++ ))
         done
         printf '   0) Back\n> ' >&2
-        read -r c </dev/tty || return 1
+        read -r c <"$(_tty_in)" || return 1
         [[ $c =~ ^[0-9]+$ ]] && (( c >= 1 && c <= ${#tags[@]} )) || return 1
         printf '%s' "${tags[c-1]}"; return 0
     fi
@@ -121,29 +129,31 @@ ui_menu() {
     lh=$(( H - 7 - tl )); (( lh < 3 )) && lh=3
     (( n > lh )) && n=$lh
     h=$(( n + tl + 7 )); (( h > H )) && h=$H
-    _box --title "$title" --menu "$text" "$h" "$W" "$n" "${items[@]}"
+    _box --title "$title" ${nt:+"$nt"} --menu "$text" "$h" "$W" "$n" "${items[@]}"
 }
 
 # ui_checklist title text tag item ON|OFF ...   -> selected tags, one per line
 ui_checklist() {
     local title="$1" text="$2"; shift 2
     term_size
-    local maxtag=0 i t avail items=()
+    local maxtag=0 i t avail items=() nt
     for (( i = 1; i <= $#; i += 3 )); do t=${!i}; (( ${#t} > maxtag )) && maxtag=${#t}; done
+    nt=$(_notags) && maxtag=0
 
     if [[ $UI == plain ]]; then
-        local tags=() states=() c n=1
+        local tags=() states=() c n=1 x
         avail=$(( COLS - maxtag - 13 ))
         printf '\n==== %s ====\n' "$title" >&2
         printf '%s\n' "$text" | fold -s -w $(( COLS - 1 )) >&2
         while (( $# >= 3 )); do
             tags+=("$1"); states+=("$3")
-            printf ' %3d) [%s] %-*s  %s\n' "$n" "$([[ $3 == ON ]] && echo x || echo ' ')" \
-                "$maxtag" "$1" "$(_fit "$2" "$avail")" >&2
+            x=' '; [[ $3 == ON ]] && x=x
+            if [[ -n $nt ]]; then printf ' %3d) [%s] %s\n' "$n" "$x" "$(_fit "$2" "$avail")" >&2
+            else printf ' %3d) [%s] %-*s  %s\n' "$n" "$x" "$maxtag" "$1" "$(_fit "$2" "$avail")" >&2; fi
             shift 3; (( n++ ))
         done
         printf 'Numbers to TOGGLE (space separated), Enter = save, q = cancel\n> ' >&2
-        read -r c </dev/tty || return 1
+        read -r c <"$(_tty_in)" || return 1
         [[ $c == q ]] && return 1
         for n in $c; do
             [[ $n =~ ^[0-9]+$ ]] && (( n >= 1 && n <= ${#tags[@]} )) || continue
@@ -161,7 +171,7 @@ ui_checklist() {
     lh=$(( H - 7 - tl )); (( lh < 3 )) && lh=3
     (( n > lh )) && n=$lh
     h=$(( n + tl + 7 )); (( h > H )) && h=$H
-    _box --title "$title" --separate-output --checklist "$text" "$h" "$W" "$n" "${items[@]}"
+    _box --title "$title" ${nt:+"$nt"} --separate-output --checklist "$text" "$h" "$W" "$n" "${items[@]}"
 }
 
 # wrap_text <width>  - wraps long lines at spaces; continuation lines keep the

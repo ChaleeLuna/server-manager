@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Tests for lib/ui.sh menus (UI_NOTAGS) and a static check of every menu's text
+# - run with tests/run.sh (Docker)
+# shellcheck disable=SC2030,SC2031
+source /src/tests/assert.sh
+
+setup_env() {
+    T=$(mktemp -d)
+    # shellcheck disable=SC1091
+    source /src/lib/core.sh
+    # shellcheck disable=SC1091
+    source /src/lib/ui.sh
+    TMP_FILE=$(mktemp)
+    term_size() { H=22; W=76; COLS=80; }
+    backtitle() { echo bt; }
+}
+
+# whiptail / dialog stand-in: records its arguments, "chooses" $REPLY_TAG
+_record() { printf '%s\n' "$@" >"$T/args"; echo "${REPLY_TAG:-a}" >&2; }
+
+# notags_titles <file>  - titles of the menus in <file> that hide their tags
+notags_titles() {
+    grep -E 'UI_NOTAGS=1 ui_(menu|checklist) "' "$1" |
+        sed -E 's/.*UI_NOTAGS=1 ui_(menu|checklist) "(([^"\\]|\\.)*)".*/\2/'
+}
+
+# assert_notags <file> <title>...  - each title is a menu in <file> with hidden tags
+assert_notags() {
+    local f="$1" t have; shift
+    have=$(notags_titles "$f")
+    for t in "$@"; do
+        grep -qxF -- "$t" <<<"$have" || _fail "$f: menu \"$t\" does not hide its tags"
+    done
+}
+
+# notag_long_descriptions <dir>  - prints "file:line: <len> <text>" for every item of
+# a UI_NOTAGS=1 menu whose text is over 62 characters (live values count as 8)
+notag_long_descriptions() {
+    local f
+    while IFS= read -r f; do
+        awk -v f="$f" '
+        function shown(s,   out) {
+            gsub(/\\"/, "\"", s)
+            while (match(s, /\$\([^()]*\)/)) s = substr(s, 1, RSTART-1) "xxxxxxxx" substr(s, RSTART+RLENGTH)
+            while (match(s, /\$\{[^}]*\}/)) s = substr(s, 1, RSTART-1) "xxxxxxxx" substr(s, RSTART+RLENGTH)
+            while (match(s, /\$[A-Za-z_][A-Za-z0-9_]*/)) s = substr(s, 1, RSTART-1) "xxxxxxxx" substr(s, RSTART+RLENGTH)
+            return s
+        }
+        /UI_NOTAGS=1 ui_(menu|checklist) "/ { inm = 1; n = 0; next }
+        inm {
+            if (++n > 80) { inm = 0; next }
+            if (match($0, /^[ \t]+[A-Za-z0-9_.@\/:+-]+[ \t]+"([^"\\]|\\.)*"/)) {
+                s = substr($0, RSTART, RLENGTH); sub(/^[ \t]+[^ \t]+[ \t]+"/, "", s); sub(/"$/, "", s)
+                d = shown(s)
+                if (length(d) > 62) printf "%s:%d: %d %s\n", f, NR, length(d), s
+            }
+            if ($0 !~ /\\[ \t]*$/ && $0 ~ /\)[ \t]*(\|\||;|$)/) inm = 0
+        }' "$f"
+    done < <(find "$1" -name '*.sh' | sort)
+}
+
+test_whiptail_gets_notags() {
+    UI=whiptail; whiptail() { _record "$@"; }
+    UI_NOTAGS=1 ui_menu "T" "text" a "Alpha - first" b "Beta - second" >/dev/null 2>&1
+    assert_true "--notags passed" grep -qx -- '--notags' "$T/args"
+}
+test_tags_shown_by_default() {
+    UI=whiptail; whiptail() { _record "$@"; }
+    ui_menu "T" "text" a "Alpha" >/dev/null 2>&1
+    assert_false "no --notags" grep -qx -- '--notags' "$T/args"
+}
+test_checklist_notags() {
+    UI=whiptail; whiptail() { _record "$@"; }
+    UI_NOTAGS=1 ui_checklist "T" "text" a "Alpha" ON >/dev/null 2>&1
+    assert_true "--notags passed" grep -qx -- '--notags' "$T/args"
+}
+test_dialog_gets_no_tags() {
+    UI=dialog; dialog() { _record "$@"; }
+    UI_NOTAGS=1 ui_menu "T" "text" a "Alpha" >/dev/null 2>&1
+    assert_true "--no-tags passed" grep -qx -- '--no-tags' "$T/args"
+}
+test_notags_62_chars_not_cut() {
+    UI=whiptail; whiptail() { _record "$@"; }
+    local d="Check now - list which updates are waiting (installs nothing)!"
+    assert_eq 62 "${#d}" "test text length"
+    UI_NOTAGS=1 ui_menu "T" "text" checkforupdatesnow "$d" >/dev/null 2>&1
+    assert_true "full text kept" grep -qxF -- "$d" "$T/args"
+}
+test_plain_notags_returns_tag() {
+    UI=plain
+    local out; out=$(UI_NOTAGS=1 ui_menu "T" "text" check "Check now - look" auto "Auto - on/off" 2>"$T/screen" <<<"2")
+    assert_eq "auto" "$out" "returned tag"
+    assert_false "tag not printed" grep -q ' auto ' "$T/screen"
+    assert_true "description printed" grep -q '2) Auto - on/off' "$T/screen"
+}
+test_plain_checklist_notags() {
+    UI=plain
+    local out; out=$(UI_NOTAGS=1 ui_checklist "T" "text" cpu "CPU alert" OFF disk "Disk alert" ON 2>"$T/screen" <<<"1")
+    assert_eq $'cpu\ndisk' "$out" "selected tags"
+    assert_true "no tag shown" grep -q '1) \[ \] CPU alert' "$T/screen"
+}
+test_notag_descriptions_fit() {
+    local bad; bad=$(notag_long_descriptions /src/lib)
+    assert_eq "" "$bad" "descriptions over 62 chars"
+}
+test_long_description_is_caught() {
+    mkdir -p "$T/lib"
+    printf '%s\n' 'c=$(UI_NOTAGS=1 ui_menu "X" "head" \' \
+        '    a  "Short one" \' \
+        '    b  "This text is far too long to fit in a menu line at eighty columns wide" \' \
+        '    c  "Live $(some_value) value" ) || return' \
+        'd=$(ui_menu "Y" "h" z "This text is far too long but this menu keeps its tags anyway, ok") || return' >"$T/lib/m.sh"
+    local out; out=$(notag_long_descriptions "$T/lib")
+    assert_contains "$out" "m.sh:3:" "long item found"
+    assert_eq 1 "$(grep -c . <<<"$out")" "only the long item of the hidden-tag menu"
+}
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
