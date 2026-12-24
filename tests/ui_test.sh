@@ -47,14 +47,18 @@ notag_long_descriptions() {
             return s
         }
         /UI_NOTAGS=1 ui_(menu|checklist) "/ { inm = 1; n = 0; next }
+        /ui_(menu|checklist) "/ { inm = 0 }
         inm {
             if (++n > 80) { inm = 0; next }
+            item = 0
             if (match($0, /^[ \t]+[A-Za-z0-9_.@\/:+-]+[ \t]+"([^"\\]|\\.)*"/)) {
+                item = 1
                 s = substr($0, RSTART, RLENGTH); sub(/^[ \t]+[^ \t]+[ \t]+"/, "", s); sub(/"$/, "", s)
                 d = shown(s)
                 if (length(d) > 62) printf "%s:%d: %d %s\n", f, NR, length(d), s
             }
-            if ($0 !~ /\\[ \t]*$/ && $0 ~ /\)[ \t]*(\|\||;|$)/) inm = 0
+            # the call ends at its last item, or at ") ||" - a header line may end in ")"
+            if ($0 !~ /\\[ \t]*$/ && (item || $0 ~ /\)[ \t]*(\|\||;)/)) inm = 0
         }' "$f"
     done < <(find "$1" -name '*.sh' | sort)
 }
@@ -113,6 +117,15 @@ test_long_description_is_caught() {
     local out; out=$(notag_long_descriptions "$T/lib")
     assert_contains "$out" "m.sh:3:" "long item found"
     assert_eq 1 "$(grep -c . <<<"$out")" "only the long item of the hidden-tag menu"
+}
+test_checker_reads_past_header_ending_in_paren() {
+    mkdir -p "$T/lib"
+    printf '%s\n' 'c=$(UI_NOTAGS=1 ui_menu "X" "Load $(load15)' \
+        'Disk $(df_pct)' \
+        'Third header line" \' \
+        '    a  "This text is far too long to fit in a menu line at eighty columns wide" \' \
+        '    b  "Short") || return' >"$T/lib/m.sh"
+    assert_contains "$(notag_long_descriptions "$T/lib")" "m.sh:4:" "item after a header ending in )"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
