@@ -206,4 +206,63 @@ test_rollback_without_prev() {
     assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "unchanged"
 }
 
+# ---- Task 4: screens and menu -------------------------------------------------------------
+_api_for() { local tb; tb=$(make_release "$1"); make_api "v$1" "$tb" "Release notes for $1"; }
+
+test_update_refuses_git_copy() {
+    mkdir "$BASE_DIR/.git"; _api_for 1.1.0
+    tool_update
+    assert_contains "$(cat "$T/ui.log")" "development copy" "message"
+    assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "unchanged"
+}
+
+test_update_up_to_date() {
+    _api_for 1.0.0
+    tool_update
+    assert_contains "$(cat "$T/ui.log")" "v1.0.0 is the newest version" "message"
+}
+
+test_update_no_release() {
+    printf '{"message": "Not Found"}' >"$T/api.json"; export SERVER_MANAGER_RELEASE_API="file://$T/api.json"
+    tool_update
+    assert_contains "$(cat "$T/ui.log")" "No release has been published yet" "message"
+}
+
+test_update_declined() {
+    _api_for 1.1.0; ANSWER=1 tool_update
+    assert_contains "$(cat "$T/ui.log")" "Release notes for 1.1.0" "asked"
+    assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "unchanged"
+    assert_false "no staging" test -e "$(su_new_dir)"
+}
+
+test_update_accepted() {
+    _api_for 1.1.0; ANSWER=0 tool_update
+    assert_eq "1.1.0" "$(_ver "$BASE_DIR")" "installed"
+    assert_contains "$(cat "$T/ui.log")" "Release notes for 1.1.0" "notes shown"
+    assert_contains "$(cat "$T/ui.log")" "restarted" "restarted"
+    assert_contains "$(cat "$LOG_FILE")" "tool updated v1.0.0 -> v1.1.0" "logged"
+}
+
+test_update_bad_release_keeps_install() {
+    local tb; tb=$(make_release 1.1.0 1.0.0); make_api v1.1.0 "$tb" "x"
+    ANSWER=0 tool_update
+    assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "unchanged"
+    assert_contains "$(cat "$T/ui.log")" "VERSION" "reason shown"
+    assert_false "not restarted" grep -q restarted "$T/ui.log"
+}
+
+test_menu_label() {
+    _api_for 1.1.0
+    assert_eq "Update server-manager - v1.1.0 available" "$(tool_menu_label)" "newer"
+    cache_clear release; _api_for 1.0.0
+    assert_eq "Update server-manager (v1.0.0)" "$(tool_menu_label)" "same"
+}
+
+test_rollback_flow() {
+    _api_for 1.1.0; ANSWER=0 tool_update
+    VERSION=1.1.0 ANSWER=0 tool_rollback
+    assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "back"
+    assert_contains "$(cat "$LOG_FILE")" "tool rolled back v1.1.0 -> v1.0.0" "logged"
+}
+
 run_tests "${1:-}"

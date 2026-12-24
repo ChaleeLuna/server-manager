@@ -52,7 +52,7 @@ release_parse() {
 release_fetch() {
     local json msg
     REL_ERROR=""
-    if ! json=$(curl -sS --max-time 20 -H 'Accept: application/vnd.github+json' "$(_su_api)" 2>/dev/null) || [[ -z $json ]]; then
+    if ! json=$(curl -sS --max-time "${SU_TIMEOUT:-20}" -H 'Accept: application/vnd.github+json' "$(_su_api)" 2>/dev/null) || [[ -z $json ]]; then
         REL_ERROR="Could not reach GitHub (no internet?)."
         return 1
     fi
@@ -136,4 +136,64 @@ selfupdate_rollback() {
         mv "$BASE_DIR" "$prev"; mv "$tmp" "$BASE_DIR"
         SU_ERROR="Could not keep the current version - nothing changed."; return 1
     fi
+}
+
+# ---- screens -------------------------------------------------------------------------------
+# Menu label for "Check for Update": asks GitHub at most once an hour, quickly
+tool_menu_label() {
+    local latest; latest=$(SU_TIMEOUT=5 cached release 3600 selfupdate_latest_version)
+    if [[ -n $latest ]] && version_newer "$latest" "$VERSION"; then echo "Update $APP - v$latest available"
+    else echo "Update $APP (v$VERSION)"; fi
+}
+
+tool_update() {
+    local t="Update $APP"
+    if [[ -e $BASE_DIR/.git ]]; then
+        ui_msg "$t" "This is a development copy (git) in $BASE_DIR.
+Update it with git."; return
+    fi
+    command -v curl >/dev/null || { ui_msg "$t" "curl is needed to download updates. Install it first:  apt install curl  (or: dnf install curl)"; return; }
+    ui_info "$t" "Checking GitHub for a new version..."
+    release_fetch || { ui_msg "$t" "$REL_ERROR"; return; }
+    cache_clear release
+    if ! version_newer "$REL_VERSION" "$VERSION"; then
+        ui_msg "$t" "v$VERSION is the newest version."; return
+    fi
+    ui_yesno "$t" "Installed : v$VERSION
+New       : v$REL_VERSION  (released ${REL_DATE:0:10})
+
+What is new:
+$(head -n 30 <<<"${REL_NOTES:-(no release notes)}")
+
+Install it now? Your settings are kept, the current version is kept as a
+backup (Go back to the previous version), and the tool restarts." || return
+    ui_info "$t" "Downloading and checking v$REL_VERSION ..."
+    selfupdate_stage "$REL_TARBALL" "$REL_VERSION" || { ui_msg "$t" "$SU_ERROR
+Nothing was changed."; return; }
+    selfupdate_swap || { ui_msg "$t" "$SU_ERROR"; return; }
+    log "tool updated v$VERSION -> v$REL_VERSION"
+    ui_msg "$t" "Updated to v$REL_VERSION. Restarting...
+To undo: Check for Update > Go back to the previous version."
+    selfupdate_restart
+}
+
+tool_rollback() {
+    local prev t="Go back to the previous version"
+    prev=$(selfupdate_prev_version) || { ui_msg "$t" "No previous version is kept."; return; }
+    ui_yesno "$t" "Go back from v$VERSION to v$prev?
+v$VERSION is kept, so you can update to it again later." || return
+    selfupdate_rollback || { ui_msg "$t" "$SU_ERROR"; return; }
+    cache_clear release
+    log "tool rolled back v$VERSION -> v$prev"
+    ui_msg "$t" "Back to v$prev. Restarting..."
+    selfupdate_restart
+}
+
+# Start the newly installed code (exec skips the EXIT trap: clean up by hand)
+selfupdate_restart() {
+    declare -F clock_stop >/dev/null && clock_stop
+    rm -f "$TMP_FILE"
+    [[ $UI != plain ]] && clear
+    cd "$BASE_DIR" || cd /
+    exec bash "$BASE_DIR/server-manager.sh"
 }

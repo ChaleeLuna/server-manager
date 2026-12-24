@@ -7,17 +7,20 @@ source_module_files "$(dirname "${BASH_SOURCE[0]}")"
 
 update_menu() {
     [[ $(pkg_mgr) == none ]] && ui_msg "Check for Update" "No apt or dnf found - only 'Update this tool' works here."
-    local c status
+    local c status prev back
     while :; do
         status="Automatic security updates: $(autoupd_enabled && echo ON || echo "OFF (recommended: on)")"
         reboot_needed && status+="
 [!] Reboot needed to finish earlier updates (Server Settings > Power)."
+        back=()
+        prev=$(selfupdate_prev_version) && back=(rollback "Go back to the previous version (v$prev)")
         c=$(ui_menu "Check for Update" "$status" \
             check    "Check now - refresh and list waiting updates" \
             security "Install security updates only (safest)" \
             all      "Install all updates" \
             auto     "Automatic security updates - on / off" \
-            tool     "Update $APP itself (v$VERSION)" \
+            tool     "$(tool_menu_label)" \
+            "${back[@]}" \
             help     "Help - how to update safely") || return
         case $c in
             check)    update_check ;;
@@ -26,6 +29,7 @@ update_menu() {
 Services may restart for a moment. Config files you changed are kept." && opt_run_updates ;;
             auto)     update_auto_menu ;;
             tool)     tool_update ;;
+            rollback) tool_rollback ;;
             help)     update_help ;;
         esac
     done
@@ -52,9 +56,13 @@ BEFORE BIG UPDATES
   in again (SSH key works, or a console from your hosting).
 
 UPDATE THIS TOOL
-  Works when the tool was installed with  git clone : it fetches new
-  changes and restarts. Your settings in /var/lib/server-manager
-  are kept.
+  Updates come from the GitHub Releases of ChaleeLuna/server-manager.
+  The menu shows when a new version is out; its release notes are
+  shown before anything is installed. The download is checked first,
+  then the tool's folder is replaced and the tool restarts.
+  Settings in /etc/server-manager and /var/lib/server-manager are
+  kept. The previous version stays next to the tool's folder
+  (<folder>.prev): "Go back to the previous version" restores it.
 EOF
 }
 
