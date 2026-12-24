@@ -530,4 +530,99 @@ test_runner_state() {
 }
 test_cli_exports_base_dir() { assert_contains "$(cat /src/server-manager.sh)" 'export SM_BASE_DIR="$BASE_DIR"' "export"; }
 
+# --- Task 9: add / edit / remove apps ---------------------------------------------------
+test_add_app_private_writes_conf() {
+    dp_ts_installed() { return 0; }; dp_runner_install() { echo "runner $*" >>"$T/calls"; }
+    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\nprivate\nno\nREGTOKEN'
+    dp_add_app; dp_app_load shop
+    assert_eq private "$APP_MODE" "mode"; assert_eq 18000 "$APP_LOCAL_PORT" "local"; assert_eq 8443 "$APP_TS_PORT" "ts"
+    assert_eq main "$APP_BRANCH" "default branch"; assert_eq docker-compose.prod.yml "$APP_COMPOSE" "default compose"
+    assert_contains "$(cat "$T/calls")" "runner shop REGTOKEN" "runner"
+    assert_contains "$(cat "$T/ui.log")" "--deploy shop" "workflow shown"; assert_contains "$(cat "$T/tg.log")" "App added: shop" "tg"
+}
+test_add_app_refuses_bad_then_takes_good_name() {
+    dp_runner_install() { :; }
+    ANSWERS=$'Bad Name\nshop\nme/shop\n\n\nweb\n3000\nnone\nno\n'
+    dp_add_app; assert_true saved test -f "$DP_APPS_DIR/shop/app.conf"
+    assert_contains "$(cat "$T/ui.log")" "small letters" "told why"
+    assert_contains "$(cat "$T/ui.log")" "install the runner later" "runner skipped"
+}
+test_add_app_refuses_existing_name() {
+    _mkapp shop none "" 1
+    ANSWERS=$'shop\n<cancel>'
+    dp_add_app; assert_contains "$(cat "$T/ui.log")" "already exists" "msg"
+}
+test_add_app_cancel_saves_nothing() {
+    ANSWERS=$'shop\nme/shop\n<cancel>'
+    dp_add_app; assert_false nothing test -e "$DP_APPS_DIR/shop"
+}
+test_add_app_private_needs_tailscale() {
+    dp_ts_installed() { return 1; }
+    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\nprivate'
+    dp_add_app; assert_false notsaved test -e "$DP_APPS_DIR/shop/app.conf"; assert_contains "$(cat "$T/ui.log")" "Tailscale is not installed" "msg"
+}
+test_add_app_with_db_writes_url() {
+    dp_runner_install() { :; }; db_need_running() { return 0; }; db_create_user() { echo "$*" >"$T/dbargs"; printf 'PW12345678'; }
+    ANSWERS=$'shop-web\nme/shop\n\n\nweb\n3000\nnone\nyes\n'
+    dp_add_app
+    assert_eq "shop_web shop_web" "$(cat "$T/dbargs")" "db user + db"
+    assert_contains "$(cat "$DP_APPS_DIR/shop-web/.env")" "DATABASE_URL=postgresql://shop_web:PW12345678@server-manager-postgres:5432/shop_web" "url"
+    assert_eq 600 "$(stat -c %a "$DP_APPS_DIR/shop-web/.env")" "mode"
+    dp_app_load shop-web; assert_eq shop_web "$APP_DB" "linked"
+}
+test_add_app_public_refuses_used_host() {
+    _cf_ready_stub; dp_cf_zone_for() { echo z1; }; dp_runner_install() { :; }; _mkapp other public shop.example.com 80
+    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\npublic\nshop.example.com\n'
+    dp_add_app; assert_false notsaved test -f "$DP_APPS_DIR/shop/app.conf"; assert_contains "$(cat "$T/ui.log")" "already used by other" "msg"
+}
+test_add_app_public_host_outside_zones() {
+    _cf_ready_stub; dp_cf_zone_for() { return 1; }
+    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\npublic\nshop.other.org\n'
+    dp_add_app; assert_false notsaved test -f "$DP_APPS_DIR/shop/app.conf"; assert_contains "$(cat "$T/ui.log")" "not in a domain" "msg"
+}
+test_add_app_public_without_cf_notes_quick_link() {
+    dp_runner_install() { :; }
+    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\npublic\nno\n'
+    dp_add_app; dp_app_load shop
+    assert_eq public "$APP_MODE" "mode"; assert_eq "" "$APP_HOST" "no host yet"
+    assert_contains "$(cat "$T/ui.log")" "Quick test link" "note"
+}
+test_edit_mode_moves_online() {
+    _mkapp shop private "" 3000; printf 'APP_TS_PORT=8443\nAPP_LOCAL_PORT=18000\n' >>"$DP_APPS_DIR/shop/app.conf"; _cf_ready_stub; dp_cf_zone_for() { echo z1; }
+    dp_offline() { echo "offline $*" >>"$T/calls"; }; dp_online() { echo "online $APP_MODE" >>"$T/calls"; }; dp_deploy() { :; }
+    ANSWERS=$'mode\npublic\nshop.example.com\nno'
+    dp_edit_app shop
+    assert_eq $'offline private  8443\nonline public' "$(cat "$T/calls")" "offline old, online new"
+    dp_app_load shop; assert_eq shop.example.com "$APP_HOST" "saved"
+}
+test_edit_branch_asks_deploy() {
+    _mkapp shop none "" 3000; dp_deploy() { echo "deploy $1" >>"$T/calls"; }
+    ANSWERS=$'branch\nrelease\nyes'
+    dp_edit_app shop
+    dp_app_load shop; assert_eq release "$APP_BRANCH" "saved"; assert_eq "deploy shop" "$(cat "$T/calls")" "deployed"
+}
+test_edit_env_keeps_600() {
+    _mkapp shop none "" 3000; EDITOR_CMD=true
+    dp_edit_env shop; assert_eq 600 "$(stat -c %a "$DP_APPS_DIR/shop/.env")" "mode"
+}
+test_remove_app_survives_cf_error() {
+    _mkapp shop public shop.example.com 3000; _cf_ready_stub; dp_runner_remove() { :; }; dp_quick_stop() { :; }
+    dp_offline() { DP_REASON="Invalid API Token"; return 1; }
+    mkdir -p "$DP_SRV/shop/releases/x"
+    ANSWERS=$'yes\nno'
+    dp_remove_app shop
+    assert_false gone test -e "$DP_APPS_DIR/shop"; assert_false gone2 test -e "$DP_SRV/shop"
+    assert_contains "$(cat "$T/ui.log")" "left in Cloudflare" "warned"
+    assert_contains "$(cat "$T/tg.log")" "App removed: shop" "tg"
+}
+test_remove_app_keeps_volumes_and_db_by_default() {
+    _mkapp shop none "" 3000; echo APP_DB=shop >>"$DP_APPS_DIR/shop/app.conf"; dp_runner_remove() { :; }; dp_quick_stop() { :; }
+    db_drop_db() { echo "dropdb $1" >>"$T/calls"; }; db_drop_user() { echo "dropuser $1" >>"$T/calls"; }
+    mkdir -p "$DP_SRV/shop/releases/r1"; APP_NAME=shop dp_set_current "$DP_SRV/shop/releases/r1"
+    ANSWERS=$'yes\nno\nno'
+    dp_remove_app shop
+    assert_contains "$(cat "$T/docker.log")" " down" "down"; assert_not_contains "$(cat "$T/docker.log")" "down -v" "volumes kept"
+    assert_false nodrop test -e "$T/calls"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
