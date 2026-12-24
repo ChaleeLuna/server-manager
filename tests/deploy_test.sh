@@ -481,4 +481,53 @@ test_rollback_menu_action() {
 }
 test_cli_flag_wired() { assert_contains "$(cat /src/server-manager.sh)" 'dp_deploy_cli "${2:-}"' "flag"; }
 
+# --- Task 8: runner, sudo rule, workflow ------------------------------------------------
+test_sudoers_text_is_narrow() {
+    SM_BASE_DIR=/opt/server-manager
+    assert_eq "gh-runner ALL=(root) NOPASSWD: /opt/server-manager/server-manager.sh --deploy *" "$(dp_sudoers_text)" "rule"
+}
+test_sudoers_fallback_base_dir() {
+    unset SM_BASE_DIR
+    assert_contains "$(dp_sudoers_text)" "NOPASSWD: /src/server-manager.sh --deploy *" "from module path"
+}
+test_sudoers_not_installed_when_visudo_fails() {
+    _visudo_reply() { return 1; }
+    assert_false fails dp_sudoers_install; assert_false absent test -e "$DP_SUDOERS"
+}
+test_sudoers_installed_440() {
+    SM_BASE_DIR=/opt/server-manager
+    assert_true ok dp_sudoers_install
+    assert_eq 440 "$(stat -c %a "$DP_SUDOERS")" "mode"; assert_contains "$(cat "$DP_SUDOERS")" "--deploy *" "rule"
+    assert_contains "$(cat "$T/visudo.log")" "visudo -cf" "checked"
+}
+test_runner_user_created_once() {
+    getent() { [[ $2 == gh-runner ]] && return 2; command getent "$@"; }
+    dp_runner_user_ensure; assert_contains "$(cat "$T/useradd.log")" "--system" "created"
+    : >"$T/useradd.log"; getent() { return 0; }
+    dp_runner_user_ensure; assert_eq "" "$(cat "$T/useradd.log")" "not again"
+}
+test_runner_arch() {
+    uname() { echo aarch64; }; assert_eq arm64 "$(dp_runner_arch)" "arm"
+    uname() { echo x86_64; }; assert_eq x64 "$(dp_runner_arch)" "x64"
+    uname() { echo armv7l; }; assert_false other dp_runner_arch
+}
+test_runner_latest_version() {
+    _curl_reply() { echo '{"tag_name":"v2.321.0"}'; }
+    assert_eq 2.321.0 "$(dp_runner_latest)" "version"
+}
+test_workflow_text() {
+    SM_BASE_DIR=/opt/server-manager; _mkapp shop private "" 3000; dp_app_load shop
+    local w; w=$(dp_workflow_text shop)
+    assert_contains "$w" "runs-on: [self-hosted, sm-shop]" "label"; assert_contains "$w" "branches: [main]" "branch"
+    assert_contains "$w" "uses: actions/checkout@v4" "checkout"; assert_contains "$w" "run: sudo /opt/server-manager/server-manager.sh --deploy shop" "run"
+    assert_contains "$w" "concurrency: deploy-shop" "concurrency"; assert_contains "$w" "workflow_dispatch:" "manual run"
+}
+test_runner_state() {
+    assert_eq "not installed" "$(dp_runner_state shop)" "none"
+    mkdir -p "$DP_RUNNER_DIR/shop"; echo "actions.runner.me-shop.srv-shop.service" >"$DP_RUNNER_DIR/shop/.service"
+    _systemctl_reply() { echo active; return 0; }; assert_eq running "$(dp_runner_state shop)" "running"
+    _systemctl_reply() { echo inactive; return 3; }; assert_eq stopped "$(dp_runner_state shop)" "stopped"
+}
+test_cli_exports_base_dir() { assert_contains "$(cat /src/server-manager.sh)" 'export SM_BASE_DIR="$BASE_DIR"' "export"; }
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

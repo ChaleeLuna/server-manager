@@ -28,6 +28,7 @@ set -o pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 BASE_DIR="$(dirname "$SELF")"
+export SM_BASE_DIR="$BASE_DIR"
 LIB_DIR="$BASE_DIR/lib"
 
 if [[ "$(uname -s)" != "Linux" ]]; then
