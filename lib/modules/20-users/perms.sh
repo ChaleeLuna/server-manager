@@ -3,9 +3,9 @@
 #  users/perms.sh - sudo rules, chown, chmod, ACL
 # =============================================================================
 
-# sudo_write <user> "<rule>"   -> /etc/sudoers.d/usermgr-<user>, checked by visudo
+# sudo_write <user> "<rule>"   -> /etc/sudoers.d/server-manager-<user>, checked by visudo
 sudo_write() {
-    local u="$1" rule="$2" f="${SUDOERS_PREFIX}$1" tmp
+    local u="$1" rule="$2" f="$(sudoers_file "$1")" tmp
     tmp=$(mktemp)
     printf '# Managed by server-manager (%s by %s)\n%s %s\n' "$(date '+%F %T')" "$ADMIN" "$u" "$rule" >"$tmp"
     if visudo -cf "$tmp" >/dev/null 2>"$TMP_FILE"; then
@@ -74,7 +74,7 @@ perm_sudo_revoke() { # user
         ui_yesno "Warning" "You are revoking sudo from YOURSELF ($ADMIN). You may lose admin access. Continue?" || return
     fi
     ui_yesno "Revoke sudo" "Remove all sudo rights of '$u'?" || return
-    [[ -f "${SUDOERS_PREFIX}$u" ]] && rm -f "${SUDOERS_PREFIX}$u" && log "OK   rm ${SUDOERS_PREFIX}$u"
+    [[ -f "$(sudoers_file "$u")" ]] && rm -f "$(sudoers_file "$u")" && log "OK   rm $(sudoers_file "$u")"
     for g in sudo wheel admin; do
         id -nG "$u" | tr ' ' '\n' | grep -qx "$g" && run gpasswd -d "$u" "$g"
     done
@@ -98,7 +98,7 @@ perm_sudo_list() {
             done
             grep -hvE '^[[:space:]]*(#|$|Defaults|@includedir)' /etc/sudoers /etc/sudoers.d/* 2>/dev/null \
                 | grep -v "Managed by" | grep -vE '^[[:space:]]*%' | while read -r u rest; do
-                    [[ -f "${SUDOERS_PREFIX}$u" ]] || printf '%s\tsudoers\t%s\n' "$u" "$rest"
+                    [[ -f "$(sudoers_file "$u")" ]] || printf '%s\tsudoers\t%s\n' "$u" "$rest"
                 done
         } | table 3 20
         echo

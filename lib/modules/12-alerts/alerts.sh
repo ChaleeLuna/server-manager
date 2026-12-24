@@ -42,7 +42,7 @@ alerts_load() {
 alerts_save() {
     local k
     mkdir -p "$CONF_DIR"
-    { echo "# Server Manager alert settings - edit from the menu: Alerts"
+    { echo "# server-manager alert settings - edit from the menu: Alerts"
       for k in "${AL_KEYS[@]}"; do printf '%s=%s\n' "$k" "${!k}"; done; } >"$AL_CONF"
     chmod 600 "$AL_CONF"
 }
@@ -57,9 +57,9 @@ alerts_enable() {
     local self="$BASE_DIR/server-manager.sh"
     if has_systemd; then
         cat >"/etc/systemd/system/$AL_UNIT.service" <<EOF
-# Created by Server Manager (Alerts). Turn off from the menu: Alerts.
+# Created by server-manager (Alerts). Turn off from the menu: Alerts.
 [Unit]
-Description=Server Manager - check the server and send Telegram alerts
+Description=server-manager - check the server and send Telegram alerts
 After=network-online.target
 
 [Service]
@@ -68,9 +68,9 @@ ExecStart=/bin/bash "$self" --alerts-run
 Nice=10
 EOF
         cat >"/etc/systemd/system/$AL_UNIT.timer" <<EOF
-# Created by Server Manager (Alerts)
+# Created by server-manager (Alerts)
 [Unit]
-Description=Server Manager alerts every $AL_INTERVAL minutes
+Description=server-manager alerts every $AL_INTERVAL minutes
 
 [Timer]
 OnBootSec=1min

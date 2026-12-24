@@ -17,7 +17,7 @@
 #           register_module "<Name>" "<short description>" <menu_function>
 #
 #  Options
-#    USERMGR_UI=plain|whiptail|dialog ./server-manager.sh   force a UI
+#    SERVER_MANAGER_UI=plain|whiptail|dialog ./server-manager.sh   force a UI
 #    ./server-manager.sh --alerts-run    one alert check (used by the systemd timer)
 #  Requires: Linux, bash 4+, root (re-runs itself with sudo when needed)
 # =============================================================================
@@ -46,7 +46,7 @@ fi
 source "$LIB_DIR/core.sh"
 # shellcheck source=lib/ui.sh
 source "$LIB_DIR/ui.sh"
-[[ ${1:-} == --alerts-run ]] && USERMGR_UI=plain      # background job: no screen
+[[ ${1:-} == --alerts-run ]] && SERVER_MANAGER_UI=plain      # background job: no screen
 core_init || exit 1
 
 shopt -s nullglob

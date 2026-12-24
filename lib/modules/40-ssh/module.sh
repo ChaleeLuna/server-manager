@@ -58,7 +58,7 @@ ELSEWHERE
 
 IF YOU ARE LOCKED OUT
   Use your hosting provider's web console (VNC / serial console)
-  and delete /etc/ssh/sshd_config.d/0*-usermgr-*.conf
+  and delete /etc/ssh/sshd_config.d/0*-server-manager-*.conf
 EOF
 }
 

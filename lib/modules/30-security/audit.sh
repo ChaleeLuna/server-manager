@@ -224,8 +224,8 @@ WHY IT MATTERS
   log in.
 
 FIX
-  PasswordAuthentication no  (written to
-                             sshd_config.d/02-usermgr-auth.conf)
+  PasswordAuthentication no  (written to /etc/ssh/sshd_config.d/
+                             02-server-manager-auth.conf)
 SAFETY CHECKS
   - refused if YOUR account has no SSH key (you would be locked out)
   - lists users without a key - they lose SSH access until they add
@@ -414,7 +414,7 @@ Turn it back ON?" && ssh_apply "$SSH_AUTH_FILE" "" && ui_msg "Undo" "SSH accepts
 sec_fix_nopasswd() {
     local u items=() sel skipped=() changed=() other
     for u in $(sec_nopasswd_users); do
-        [[ -f "${SUDOERS_PREFIX}$u" ]] && grep -q NOPASSWD "${SUDOERS_PREFIX}$u" && items+=("$u" "$(pw_usable "$u" && echo "has password" || echo "NO password - will be skipped")" ON)
+        [[ -f "$(sudoers_file "$u")" ]] && grep -q NOPASSWD "$(sudoers_file "$u")" && items+=("$u" "$(pw_usable "$u" && echo "has password" || echo "NO password - will be skipped")" ON)
     done
     if (( ${#items[@]} )); then
         sel=$(ui_checklist "sudo needs password" "Ticked users will have to type their password for sudo:" "${items[@]}") || return

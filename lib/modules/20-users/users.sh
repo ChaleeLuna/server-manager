@@ -109,9 +109,9 @@ user_info() {
         if command -v last >/dev/null; then
             last -n 8 -w "$u" 2>/dev/null | grep -v '^$' | grep -v '^wtmp' | sed 's/^/  /'
         fi
-        if [[ -f "${SUDOERS_PREFIX}$u" ]]; then
-            echo; echo "SUDO RULE (${SUDOERS_PREFIX}$u)"
-            grep -v '^#' "${SUDOERS_PREFIX}$u" | sed 's/^/  /'
+        if [[ -f "$(sudoers_file "$u")" ]]; then
+            echo; echo "SUDO RULE ($(sudoers_file "$u"))"
+            grep -v '^#' "$(sudoers_file "$u")" | sed 's/^/  /'
         fi
         if is_banned "$u"; then
             echo; echo "BAN"; sed -n '2,$p' "$BAN_DIR/$u" | sed 's/^/  /'
@@ -206,7 +206,7 @@ user_delete() {
     u=$(pick_user "Delete user" f_modifiable "No user can be deleted: root and your own account ($ADMIN) are protected.") || return
     opt=$(ui_menu "Delete '$u'" "What should happen to the home folder ($(getent passwd "$u" | cut -d: -f6))?" \
         keep   "Delete account, KEEP the home folder" \
-        backup "Back up home to /root/usermgr-backup, then delete all" \
+        backup "Back up home to /root/server-manager-backup, then delete all" \
         remove "Delete account AND home folder (cannot undo)") || return
     ui_yesno "Confirm delete" "Really delete user '$u'?
 All running programs of '$u' will be stopped.
@@ -215,8 +215,8 @@ This cannot be undone." || return
 
     if [[ $opt == backup ]]; then
         local home; home=$(getent passwd "$u" | cut -d: -f6)
-        mkdir -p /root/usermgr-backup && chmod 700 /root/usermgr-backup
-        run tar -czf "/root/usermgr-backup/${u}-$(date +%Y%m%d-%H%M%S).tar.gz" \
+        mkdir -p /root/server-manager-backup && chmod 700 /root/server-manager-backup
+        run tar -czf "/root/server-manager-backup/${u}-$(date +%Y%m%d-%H%M%S).tar.gz" \
             -C "$(dirname "$home")" "$(basename "$home")" || return
         rm_home=1
     fi
@@ -226,10 +226,10 @@ This cannot be undone." || return
     if (( rm_home )); then run userdel -r "$u" || return
     else run userdel "$u" || return; fi
 
-    rm -f "${SUDOERS_PREFIX}$u" "$BAN_DIR/$u"
+    rm -f "$(sudoers_file "$u")" "$BAN_DIR/$u"
     is_ssh_denied "$u" && ssh_deny_set "$u" remove quiet
     ui_msg "Delete user" "User '$u' deleted.$([[ $opt == backup ]] && echo "
-Backup saved in /root/usermgr-backup/")"
+Backup saved in /root/server-manager-backup/")"
 }
 
 user_edit_menu() {
@@ -284,9 +284,9 @@ user_rename() { # user  -> sets RENAMED_TO
     fi
     run usermod -l "$v" -d "/home/$v" -m "$u" || return 1
     group_exists "$u" && ! group_exists "$v" && run groupmod -n "$v" "$u"
-    if [[ -f "${SUDOERS_PREFIX}$u" ]]; then
-        local rule; rule=$(grep -v '^#' "${SUDOERS_PREFIX}$u" | sed "s/^$u //")
-        rm -f "${SUDOERS_PREFIX}$u"; sudo_write "$v" "$rule"
+    if [[ -f "$(sudoers_file "$u")" ]]; then
+        local rule; rule=$(grep -v '^#' "$(sudoers_file "$u")" | sed "s/^$u //")
+        rm -f "$(sudoers_file "$u")"; sudo_write "$v" "$rule"
     fi
     [[ -f "$BAN_DIR/$u" ]] && mv "$BAN_DIR/$u" "$BAN_DIR/$v"
     if is_ssh_denied "$u"; then ssh_deny_set "$u" remove quiet; ssh_deny_set "$v" add quiet; fi

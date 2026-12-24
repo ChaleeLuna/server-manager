@@ -6,11 +6,11 @@
 #    1. root password  - locked = nobody can log in as root with a password
 #                        (console, su). "sudo -i" from an admin still works.
 #    2. root over SSH  - PermitRootLogin no / prohibit-password / yes
-#                        written to sshd_config.d/01-usermgr-root.conf
+#                        written to sshd_config.d/01-server-manager-root.conf
 #                        (01- so it wins over other drop-ins: first value wins)
 # =============================================================================
 
-ROOT_SSH_FILE="/etc/ssh/sshd_config.d/01-usermgr-root.conf"
+ROOT_SSH_FILE="/etc/ssh/sshd_config.d/01-server-manager-root.conf"
 
 root_pw_state() {
     case "$(pw_hash root)" in
@@ -43,7 +43,7 @@ root_admins() {
 
 admin_note() { # user -> how this admin can use sudo
     local rule=""
-    [[ -f "${SUDOERS_PREFIX}$1" ]] && rule=$(grep -v '^#' "${SUDOERS_PREFIX}$1")
+    [[ -f "$(sudoers_file "$1")" ]] && rule=$(grep -v '^#' "$(sudoers_file "$1")")
     if [[ $rule == *NOPASSWD* ]]; then echo "sudo without password"
     elif is_locked "$1"; then echo "PASSWORD LOCKED - sudo will ask a password it cannot get!"
     else echo "ok (sudo with own password)"; fi

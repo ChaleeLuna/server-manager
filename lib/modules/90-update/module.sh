@@ -53,7 +53,8 @@ BEFORE BIG UPDATES
 
 UPDATE THIS TOOL
   Works when the tool was installed with  git clone : it fetches new
-  changes and restarts. Your settings in /var/lib/usermgr are kept.
+  changes and restarts. Your settings in /var/lib/server-manager
+  are kept.
 EOF
 }
 

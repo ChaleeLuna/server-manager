@@ -3,7 +3,7 @@
 #  30-security/fail2ban.sh - fail2ban: install, status, banned IPs, ban / unban, settings
 # =============================================================================
 
-F2B_JAIL="/etc/fail2ban/jail.d/usermgr-sshd.local"
+F2B_JAIL="/etc/fail2ban/jail.d/server-manager-sshd.local"
 
 f2b_install() {
     if ! command -v apt-get >/dev/null && ! command -v dnf >/dev/null; then

@@ -4,7 +4,9 @@
 # =============================================================================
 
 BAN_DIR="$STATE_DIR/banned"
-SUDOERS_PREFIX="/etc/sudoers.d/usermgr-"
+SUDOERS_PREFIX="/etc/sudoers.d/server-manager-"
+# sudo ignores files in sudoers.d whose name contains a dot: john.doe -> john_doe
+sudoers_file() { echo "${SUDOERS_PREFIX}${1//./_}"; }
 
 mkdir -p "$BAN_DIR"
 
@@ -37,7 +39,7 @@ is_expired() {
     [[ -n $e ]] && (( e <= $(date +%s) / 86400 ))
 }
 is_sudo() {
-    [[ -f "${SUDOERS_PREFIX}$1" ]] && return 0
+    [[ -f "$(sudoers_file "$1")" ]] && return 0
     local g
     for g in sudo wheel admin; do
         id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx "$g" && return 0

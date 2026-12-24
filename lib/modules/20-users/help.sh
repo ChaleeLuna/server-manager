@@ -166,8 +166,8 @@ SUDO (admin rights)
                       risky)
   Specific commands   only the listed commands, e.g. restarting a
                       service
-  Rules are stored in /etc/sudoers.d/usermgr-<user> and checked with
-  visudo before saving, so a typo cannot break sudo.
+  Rules are stored in /etc/sudoers.d/server-manager-<user> and
+  checked with visudo before saving, so a typo cannot break sudo.
 
 OWNER AND GROUP (chown)
   Every file has one owner user and one owner group.

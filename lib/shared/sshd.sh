@@ -3,10 +3,10 @@
 #  shared/sshd.sh - sshd config helpers: drop-in files, test, reload, effective values
 # =============================================================================
 
-SSH_DENY_FILE="/etc/ssh/sshd_config.d/99-usermgr-deny.conf"     # DenyUsers
-SSH_AUTH_FILE="/etc/ssh/sshd_config.d/02-usermgr-auth.conf"     # password login off
-SSH_PORT_FILE="/etc/ssh/sshd_config.d/00-usermgr-port.conf"     # Port
-SSH_HARDEN_FILE="/etc/ssh/sshd_config.d/03-usermgr-harden.conf" # hardening
+SSH_DENY_FILE="/etc/ssh/sshd_config.d/99-server-manager-deny.conf"     # DenyUsers
+SSH_AUTH_FILE="/etc/ssh/sshd_config.d/02-server-manager-auth.conf"     # password login off
+SSH_PORT_FILE="/etc/ssh/sshd_config.d/00-server-manager-port.conf"     # Port
+SSH_HARDEN_FILE="/etc/ssh/sshd_config.d/03-server-manager-harden.conf" # hardening
 
 ssh_denied_list() {
     [[ -f $SSH_DENY_FILE ]] && sed -n 's/^DenyUsers[[:space:]]*//p' "$SSH_DENY_FILE" | tr ' ' '\n' | grep -v '^$'

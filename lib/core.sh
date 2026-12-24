@@ -3,10 +3,10 @@
 #  lib/core.sh - shared configuration, logging, helpers and module registry
 # =============================================================================
 
-APP="Server Manager"
+APP="server-manager"
 VERSION="3.0"
 LOG_FILE="/var/log/server-manager.log"
-STATE_DIR="/var/lib/usermgr"
+STATE_DIR="/var/lib/server-manager"
 SHOW_SYSTEM=0                      # 1 = also list system users / groups
 ADMIN="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
 TMP_FILE=""
@@ -21,11 +21,14 @@ core_init() {
         command -v "$cmd" >/dev/null 2>&1 || { echo "Missing command: $cmd" >&2; return 1; }
     done
 
+    # versions before 3.0 kept their data in /var/lib/usermgr
+    [[ -d /var/lib/usermgr && ! -e $STATE_DIR ]] && mv /var/lib/usermgr "$STATE_DIR"
     mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
     touch "$LOG_FILE" && chmod 600 "$LOG_FILE"
+    migrate_old_names
 
-    if [[ -n "${USERMGR_UI:-}" ]]; then
-        UI="$USERMGR_UI"
+    if [[ -n "${SERVER_MANAGER_UI:-${USERMGR_UI:-}}" ]]; then
+        UI="${SERVER_MANAGER_UI:-$USERMGR_UI}"
     elif command -v whiptail >/dev/null 2>&1; then
         UI=whiptail
     elif command -v dialog >/dev/null 2>&1; then
@@ -113,6 +116,49 @@ source_module_files() {
 }
 
 # register_module <id> "<label>" <menu_function>
+# Rename files written by older versions (named "usermgr") to the server-manager names.
+# Each step is checked; on any problem the old file is put back.
+migrate_old_names() {
+    local f new moved=()
+    # sudo rules
+    for f in /etc/sudoers.d/usermgr-*; do
+        [[ -f $f ]] || continue
+        new="/etc/sudoers.d/server-manager-$(basename "$f" | sed 's/^usermgr-//; s/\./_/g')"
+        [[ -e $new ]] || { mv "$f" "$new" && moved+=("$new:$f"); }
+    done
+    if (( ${#moved[@]} )) && ! visudo -c >/dev/null 2>&1; then
+        for f in "${moved[@]}"; do mv "${f%%:*}" "${f#*:}"; done
+        log "FAIL migrate sudoers names (visudo check failed) - kept old names"
+    elif (( ${#moved[@]} )); then
+        log "migrated ${#moved[@]} sudo rule file(s) to server-manager-*"
+    fi
+    # sshd drop-ins
+    moved=()
+    for f in /etc/ssh/sshd_config.d/*-usermgr-*.conf; do
+        [[ -f $f ]] || continue
+        new=${f/-usermgr-/-server-manager-}
+        [[ -e $new ]] || { mv "$f" "$new" && moved+=("$new:$f"); }
+    done
+    if (( ${#moved[@]} )); then
+        mkdir -p /run/sshd                       # sshd -t needs it
+        if "$(command -v sshd || echo /usr/sbin/sshd)" -t >/dev/null 2>&1; then
+            systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null
+            log "migrated ${#moved[@]} sshd config file(s) to *-server-manager-*.conf"
+        else
+            for f in "${moved[@]}"; do mv "${f%%:*}" "${f#*:}"; done
+            log "FAIL migrate sshd config names (sshd -t failed) - kept old names"
+        fi
+    fi
+    # fail2ban jail, home backups
+    if [[ -f /etc/fail2ban/jail.d/usermgr-sshd.local && ! -e /etc/fail2ban/jail.d/server-manager-sshd.local ]]; then
+        mv /etc/fail2ban/jail.d/usermgr-sshd.local /etc/fail2ban/jail.d/server-manager-sshd.local
+        fail2ban-client reload >/dev/null 2>&1
+        log "migrated fail2ban jail file to server-manager-sshd.local"
+    fi
+    [[ -d /root/usermgr-backup && ! -e /root/server-manager-backup ]] && mv /root/usermgr-backup /root/server-manager-backup
+    return 0
+}
+
 register_module() {
     MODULE_IDS+=("$1")
     MODULE_LABELS+=("$2")

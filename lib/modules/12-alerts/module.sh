@@ -225,7 +225,7 @@ SETUP
 WHERE THINGS ARE
   Token / chat     /etc/server-manager/telegram.conf  (root only)
   Settings         /etc/server-manager/alerts.conf
-  State            /var/lib/usermgr/alerts
+  State            /var/lib/server-manager/alerts
   Job log          journalctl -u server-manager-alerts
 
 GOOD TO KNOW
