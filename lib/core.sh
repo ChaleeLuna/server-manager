@@ -4,7 +4,7 @@
 # =============================================================================
 
 APP="server-manager"
-VERSION="1.0.1"
+VERSION="1.0.2"
 LOG_FILE="/var/log/server-manager.log"
 STATE_DIR="/var/lib/server-manager"
 CONF_DIR="/etc/server-manager"     # settings (alerts, telegram) - root only
