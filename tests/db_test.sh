@@ -295,4 +295,53 @@ test_entry_flag_runs_backup() {
     assert_true "flag handled" grep -q -- '--db-backup' /src/server-manager.sh
 }
 
+# --- Task 5: Google Drive ---------------------------------------------------------------
+_drive_on() { mkdir -p "$CONF_DIR"; printf '[gdrive]\ntype = drive\n' >"$DB_RCLONE_CONF"; }
+test_drive_rejects_bad_token() {
+    ANSWERS='not json'
+    db_drive_connect; assert_eq 1 $? "refused"
+    assert_false "no conf" test -f "$DB_RCLONE_CONF"
+}
+test_drive_connect_writes_private_conf() {
+    ANSWERS='{"access_token":"a1","token_type":"Bearer","refresh_token":"r1","expiry":"2026-12-24T10:00:00Z"}'
+    db_drive_connect; assert_eq 0 $? "connected"
+    assert_eq 600 "$(stat -c %a "$DB_RCLONE_CONF")" "mode"
+    assert_true "remote" grep -q '^\[gdrive\]' "$DB_RCLONE_CONF"
+    assert_true "tested" grep -q "lsd gdrive:" "$T/rclone.log"
+    assert_true "own config" grep -q -- "--config $DB_RCLONE_CONF" "$T/rclone.log"
+}
+test_drive_connect_test_fails_removes_conf() {
+    ANSWERS='{"access_token":"a1","refresh_token":"r1"}'; RCLONE_RC=1
+    db_drive_connect; assert_eq 1 $? "failed"
+    assert_false "conf removed" test -f "$DB_RCLONE_CONF"
+}
+test_drive_upload_verifies_size() {
+    db_load; echo abc >"$T/f.dump"
+    RCLONE_OUT="999;f.dump" db_drive_upload "$T/f.dump"; assert_eq 1 $? "size mismatch fails"
+    RCLONE_OUT="4;f.dump" db_drive_upload "$T/f.dump"; assert_eq 0 $? "size match"
+}
+test_drive_trim_keeps_newest() {
+    db_load; DB_KEEP_DRIVE=2
+    _rclone_reply() { [[ $* == *"lsf --format p"* ]] && printf '%s\n' shop_2026-12-01_0300.dump shop_2026-12-02_0300.dump shop_2026-12-03_0300.dump other_2026-12-01_0300.dump; return 0; }
+    db_drive_trim
+    assert_true "oldest shop deleted" grep -q "deletefile gdrive:$DB_DRIVE_DIR/shop_2026-12-01_0300.dump" "$T/rclone.log"
+    assert_eq 1 "$(grep -c deletefile "$T/rclone.log")" "only one deleted"
+}
+test_backup_with_drive_ok_message() {
+    _fake_pg; DB_LIST="shop"; _drive_on
+    db_drive_upload() { echo "upload $*" >>"$T/rclone.log"; return 0; }
+    db_backup_run; assert_eq 0 $? "ok"
+    assert_contains "$(cat "$T/tg.log")" "✅ Backup OK: 1 database(s)" "ok"
+    assert_contains "$(cat "$T/tg.log")" "Google Drive OK" "drive ok"
+}
+test_drive_failure_keeps_local_trim() {
+    _fake_pg; DB_LIST="shop"; DB_KEEP_LOCAL=1; _old_dumps shop; _drive_on
+    db_drive_upload() { DB_DRIVE_ERROR="quota"; return 1; }
+    db_backup_run; assert_eq 1 $? "reported as a problem"
+    assert_eq 1 "$(ls "$DB_BACKUP_DIR"/shop_*.dump | wc -l)" "local still trimmed"
+    assert_false "no drive delete" grep -q deletefile "$T/rclone.log"
+    assert_contains "$(cat "$T/tg.log")" "❌ Backup OK: 1 database(s)" "local ok but marked"
+    assert_contains "$(cat "$T/tg.log")" "Google Drive FAILED: quota" "drive failure said"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
