@@ -20,7 +20,7 @@ update_list() { # [title]
             echo "Everything is up to date."
         else
             echo "$n updates waiting, $sec of them security fixes."
-            echo "Security updates first: Check for Update > Install security updates."
+            echo "Security updates first: Updates > Install security updates."
             echo
             { printf 'PACKAGE\tINSTALLED\tNEW\tTYPE\n'
               sort -t$'\t' -k4,4r -k1,1 <<<"$rows"; } | table "1,2,3" 30

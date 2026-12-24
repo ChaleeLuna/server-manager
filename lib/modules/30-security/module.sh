@@ -13,7 +13,7 @@ security_main_menu() {
         if (( n )); then audit="Security audit - $n to improve  <- start here"; else audit="Security audit - all good"; fi
         if ufw_active; then fw="ON"; elif ufw_installed; then fw="OFF"; else fw="not installed"; fi
         if f2b_running; then f2b="running"; elif f2b_installed; then f2b="stopped"; else f2b="not installed"; fi
-        c=$(ui_menu "Security" "Firewall: $fw   fail2ban: $f2b   Security updates waiting: $(security_updates_count) (install: Check for Update)" \
+        c=$(ui_menu "Security" "Firewall: $fw   fail2ban: $f2b   Security updates waiting: $(security_updates_count) (install: Updates)" \
             audit    "$audit" \
             firewall "Firewall (UFW) - allow / close ports ($fw)" \
             blockip  "Block / unblock an IP address" \

@@ -232,7 +232,7 @@ RELATED MENUS
   Monitor             CPU, RAM, disks, ports, services, top programs.
   Disk Manager        biggest folders / files, free disk space.
   RAM Manager         memory per app, memory limits, swap.
-  Check for Update    package and security updates, reboot.
+  Updates             package and security updates, reboot.
 
 WHEN THE SERVER IS SLOW
   CPU load high?     Monitor > Top processes -> which program?

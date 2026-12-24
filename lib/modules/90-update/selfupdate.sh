@@ -154,7 +154,7 @@ selfupdate_foreign_entry() {
 }
 
 # ---- screens -------------------------------------------------------------------------------
-# Menu label for "Check for Update": asks GitHub at most once an hour, quickly
+# Menu label for "Updates": asks GitHub at most once an hour, quickly
 tool_menu_label() {
     local latest; latest=$(SU_TIMEOUT=5 cached release 3600 selfupdate_latest_version)
     if [[ -n $latest ]] && version_newer "$latest" "$VERSION"; then echo "Update $APP - v$latest available"
@@ -194,7 +194,7 @@ Nothing was changed."; return; }
     selfupdate_swap || { ui_msg "$t" "$SU_ERROR"; return; }
     log "tool updated v$VERSION -> v$REL_VERSION"
     ui_msg "$t" "Updated to v$REL_VERSION. Restarting...
-To undo: Check for Update > Go back to the previous version."
+To undo: Updates > Go back to the previous version."
     selfupdate_restart
 }
 

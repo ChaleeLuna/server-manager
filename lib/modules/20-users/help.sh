@@ -255,7 +255,7 @@ A SAFE SERVER IN 6 STEPS (do them in this order)
   5. fail2ban
      Security > fail2ban > Install (also turn on Firewall).
 
-  6. Every month: Security > Security audit, Check for Update
+  6. Every month: Security > Security audit, Updates
      Ban accounts nobody uses, review sudo / docker members.
 
 GOOD HABITS

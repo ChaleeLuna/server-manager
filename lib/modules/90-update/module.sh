@@ -1,12 +1,12 @@
 # shellcheck shell=bash
 # =============================================================================
-#  Check for Update - packages, security fixes, automatic updates, this tool
+#  Updates - packages, security fixes, automatic updates, this tool
 # =============================================================================
 
 source_module_files "$(dirname "${BASH_SOURCE[0]}")"
 
 update_menu() {
-    [[ $(pkg_mgr) == none ]] && ui_msg "Check for Update" "No apt or dnf found - only 'Update this tool' works here."
+    [[ $(pkg_mgr) == none ]] && ui_msg "Updates" "No apt or dnf found - only 'Update server-manager' works here."
     local c status prev back
     while :; do
         status="Automatic security updates: $(autoupd_enabled && echo ON || echo "OFF (recommended: on)")"
@@ -14,7 +14,7 @@ update_menu() {
 [!] Reboot needed to finish earlier updates (Server Settings > Power)."
         back=()
         prev=$(selfupdate_prev_version) && back=(rollback "Go back to the previous version (v$prev)")
-        c=$(ui_menu "Check for Update" "$status" \
+        c=$(ui_menu "Updates" "$status" \
             check    "Check now - refresh and list waiting updates" \
             security "Install security updates only (safest)" \
             all      "Install all updates" \
@@ -66,4 +66,4 @@ UPDATE THIS TOOL
 EOF
 }
 
-register_module "Check for Update" "packages, security, this tool" update_menu
+register_module "Updates" "packages, security, this tool" update_menu

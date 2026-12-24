@@ -32,7 +32,7 @@ EOF
     esac
     opt_mark autoupd "automatic security updates"
     ui_msg "Done" "Security updates now install automatically every day.
-The server is NOT rebooted automatically - Check for Update shows
+The server is NOT rebooted automatically - Updates shows
 'Reboot needed' when a reboot is due (reboot: Server Settings > Power)."
 }
 

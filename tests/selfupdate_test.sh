@@ -9,6 +9,8 @@ setup_env() {
     BASE_DIR="$T/opt/server manager"
     mkdir -p "$BASE_DIR"
     tar -C /src --exclude=./.git --exclude=./.superpowers -cf - . | tar -C "$BASE_DIR" -xf -
+    # the tests are written for an installed v1.0.0, whatever the real version is
+    sed -i 's/^VERSION=.*/VERSION="1.0.0"/' "$BASE_DIR/lib/core.sh"
     # shellcheck disable=SC1091
     source "$BASE_DIR/lib/core.sh"
     STATE_DIR=$T/state LOG_FILE=$T/sm.log
@@ -45,7 +47,10 @@ make_api() {
 }
 
 # ---- Task 1: version, reading the release ------------------------------------------
-test_version_is_1_0_0() { assert_eq "1.0.0" "$VERSION" "VERSION"; }
+# the real VERSION must be X.Y.Z: release tags are v$VERSION and the updater compares them
+test_version_is_semver() {
+    assert_true "VERSION is X.Y.Z" grep -qE '^VERSION="[0-9]+\.[0-9]+\.[0-9]+"$' /src/lib/core.sh
+}
 
 test_version_newer() {
     assert_true  "1.10.0 > 1.9.0" version_newer 1.10.0 1.9.0

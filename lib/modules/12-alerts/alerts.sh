@@ -236,7 +236,7 @@ alerts_checks() {
     fi
     if (( A_UPDATES )); then
         local sec; sec=$(cached alertsec 21600 security_updates_count)
-        (( ${sec:-0} > 0 )) && alert_problem secupd "$sec security updates are waiting. Install: Check for Update." 24
+        (( ${sec:-0} > 0 )) && alert_problem secupd "$sec security updates are waiting. Install: Updates." 24
         [[ -f /var/run/reboot-required ]] && alert_problem reboot "A reboot is needed to finish updates." 24
     fi
     if (( A_URLS )) && [[ -n $URLS ]]; then
