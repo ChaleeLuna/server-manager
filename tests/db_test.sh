@@ -94,4 +94,49 @@ test_free_port_skips_used() {
 }
 test_free_port_default() { assert_eq 5432 "$(db_free_port)" "free"; }
 
+# --- Task 2: install, running check, Telegram -------------------------------------------
+test_notify_skips_without_telegram() {
+    db_notify ok "x"
+    assert_false "nothing sent" test -s "$T/tg.log"
+}
+test_notify_sends() {
+    tg_load() { return 0; }
+    db_notify ok "Database created: shop"; db_notify fail "Backup FAILED: x"
+    assert_contains "$(cat "$T/tg.log")" "✅ Database created: shop" "ok"
+    assert_contains "$(cat "$T/tg.log")" "❌ Backup FAILED: x" "fail"
+}
+test_needs_running_container() {
+    db_load; mkdir -p "$DB_DIR"; db_compose_text >"$DB_COMPOSE"
+    DOCKER_OUT=unhealthy db_need_running; assert_eq 1 $? "refused"
+    assert_contains "$(cat "$T/ui.log")" "Database > Start" "tells where"
+    DOCKER_OUT=healthy db_need_running; assert_eq 0 $? "healthy is fine"
+}
+test_needs_install_first() {
+    db_need_running; assert_eq 1 $? "not installed"
+    assert_contains "$(cat "$T/ui.log")" "Install PostgreSQL" "tells where"
+}
+test_install_writes_secret_files() {
+    tg_load() { return 0; }; DOCKER_OUT=healthy
+    db_install
+    assert_eq 600 "$(stat -c %a "$DB_ENV")" "env mode"
+    assert_true "32-char password" grep -qE '^POSTGRES_PASSWORD=.{32}$' "$DB_ENV"
+    local pw; pw=$(cut -d= -f2 "$DB_ENV")
+    assert_false "password not in the log" grep -qF -- "$pw" "$T/sm.log"
+    assert_false "password not in docker args" grep -qF -- "$pw" "$T/docker.log"
+    assert_contains "$(cat "$T/docker.log")" "compose" "started with compose"
+    assert_true "compose written" grep -q "127.0.0.1:5432:5432" "$DB_COMPOSE"
+    assert_contains "$(cat "$T/tg.log")" "PostgreSQL installed" "telegram"
+}
+test_install_creates_network_when_missing() {
+    _docker_reply() { [[ $1 == network && $2 == inspect ]] && return 1; echo healthy; }
+    db_install
+    assert_true "network created" grep -q "docker network create server-manager-db" "$T/docker.log"
+}
+test_install_failure_reports() {
+    tg_load() { return 0; }; DB_WAIT=1
+    _docker_reply() { [[ $1 == inspect ]] && { echo starting; return 0; }; return 0; }
+    db_install; assert_eq 1 $? "failed"
+    assert_contains "$(cat "$T/tg.log")" "❌" "failure sent"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
