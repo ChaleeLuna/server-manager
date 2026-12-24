@@ -27,7 +27,7 @@ check() { if "${@:2}"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails 
 cleanup() {
     db_compose down >/dev/null 2>&1
     docker network rm "$DB_NET" >/dev/null 2>&1
-    docker run --rm -v "$E2E:/e" alpine sh -c 'rm -rf /e/data /e/backups /e/etc /e/state' >/dev/null 2>&1
+    docker run --rm -v "$E2E:/e" alpine sh -c 'rm -rf /e/data /e/backups /e/etc /e/state /e/sm.log' >/dev/null 2>&1
 }
 trap cleanup EXIT
 
