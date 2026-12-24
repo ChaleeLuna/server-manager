@@ -20,7 +20,7 @@ setup_env() {
     ui_msg()  { printf '%s\n%s\n' "$1" "$2" >>"$T/ui.log"; }
     ui_text() { cat >>"$T/ui.log"; }
     ui_info() { :; }
-    ui_yesno() { printf '%s\n%s\n' "$1" "$2" >>"$T/ui.log"; return "${ANSWER:-1}"; }
+    ui_yesno() { printf '%s\n%s\n' "$1" "$2" | tee -a "$T/yesno.log" >>"$T/ui.log"; return "${ANSWER:-1}"; }
     selfupdate_restart() { echo restarted >>"$T/ui.log"; }
     touch "$T/ui.log"
 }
@@ -263,6 +263,32 @@ test_rollback_flow() {
     VERSION=1.1.0 ANSWER=0 tool_rollback
     assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "back"
     assert_contains "$(cat "$LOG_FILE")" "tool rolled back v1.1.0 -> v1.0.0" "logged"
+}
+
+# ---- final review fixes ------------------------------------------------------------------
+test_update_refuses_shared_folder() {
+    touch "$BASE_DIR/.bashrc"; _api_for 1.1.0
+    ANSWER=0 tool_update
+    assert_contains "$(cat "$T/ui.log")" "not in a folder of its own" "message"
+    assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "unchanged"
+    assert_true "other file still there" test -f "$BASE_DIR/.bashrc"
+}
+
+_group_writable() { chmod -R g+w,o+w "$1"; }
+test_stage_not_writable_by_others() {
+    local tb; tb=$(make_release 1.1.0 1.1.0 _group_writable)
+    selfupdate_stage "file://$tb" 1.1.0
+    assert_eq "0" "$(find "$SU_STAGED" -perm /022 | wc -l)" "group/other-writable entries"
+}
+
+test_update_question_is_short() {
+    local tb notes="" i; tb=$(make_release 1.1.0)
+    for i in $(seq 1 40); do notes+="Change number $i\\n"; done
+    make_api v1.1.0 "$tb" "$notes"
+    ANSWER=1 tool_update
+    assert_contains "$(cat "$T/ui.log")" "Change number 40" "all notes shown"
+    assert_false "notes not in the question" grep -q "Change number" "$T/yesno.log"
+    assert_true "question at most 8 lines" test "$(wc -l <"$T/yesno.log")" -le 8
 }
 
 run_tests "${1:-}"

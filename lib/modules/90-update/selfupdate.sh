@@ -96,6 +96,7 @@ selfupdate_stage() {
     nv=$(sed -n 's/^VERSION="\(.*\)"/\1/p' "$dir/lib/core.sh")
     [[ $nv == "$ver" ]] || { _su_stage_fail "VERSION in the release ($nv) does not match its tag ($ver)."; return 1; }
     chown -R "$(stat -c %u:%g "$BASE_DIR")" "$dir"
+    chmod -R go-w "$dir"                    # root runs these files: nobody else may change them
     chmod +x "$dir/server-manager.sh"
     SU_STAGED=$dir
 }
@@ -138,6 +139,20 @@ selfupdate_rollback() {
     fi
 }
 
+# selfupdate_foreign_entry -> prints the first entry of BASE_DIR that is not part of this tool
+# (exit 0), or exit 1 when the folder holds only the tool. The update replaces the whole
+# folder, so it must never run on a shared folder such as /root or /usr/local/bin.
+selfupdate_foreign_entry() {
+    local e
+    while IFS= read -r e; do
+        case $e in
+            server-manager.sh|lib|tests|docs|README*|LICENSE*|CHANGELOG*|.gitattributes|.gitignore) ;;
+            *) printf '%s' "$e"; return 0 ;;
+        esac
+    done < <(find "$BASE_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null)
+    return 1
+}
+
 # ---- screens -------------------------------------------------------------------------------
 # Menu label for "Check for Update": asks GitHub at most once an hour, quickly
 tool_menu_label() {
@@ -152,6 +167,14 @@ tool_update() {
         ui_msg "$t" "This is a development copy (git) in $BASE_DIR.
 Update it with git."; return
     fi
+    local other
+    if other=$(selfupdate_foreign_entry); then
+        ui_msg "$t" "$APP is not in a folder of its own: $BASE_DIR also holds '$other'.
+An update replaces the whole folder, so it is not done here.
+
+Move server-manager.sh and lib/ into a folder of their own
+(for example /opt/server-manager) and run the tool from there."; return
+    fi
     command -v curl >/dev/null || { ui_msg "$t" "curl is needed to download updates. Install it first:  apt install curl  (or: dnf install curl)"; return; }
     ui_info "$t" "Checking GitHub for a new version..."
     release_fetch || { ui_msg "$t" "$REL_ERROR"; return; }
@@ -159,14 +182,12 @@ Update it with git."; return
     if ! version_newer "$REL_VERSION" "$VERSION"; then
         ui_msg "$t" "v$VERSION is the newest version."; return
     fi
-    ui_yesno "$t" "Installed : v$VERSION
-New       : v$REL_VERSION  (released ${REL_DATE:0:10})
-
-What is new:
-$(head -n 30 <<<"${REL_NOTES:-(no release notes)}")
-
-Install it now? Your settings are kept, the current version is kept as a
-backup (Go back to the previous version), and the tool restarts." || return
+    printf 'Installed : v%s\nNew       : v%s  (released %s)\n\nWHAT IS NEW\n%s\n' \
+        "$VERSION" "$REL_VERSION" "${REL_DATE:0:10}" "${REL_NOTES:-(no release notes)}" \
+        | ui_text "v$REL_VERSION is available"
+    ui_yesno "$t" "Install v$REL_VERSION now (installed: v$VERSION)?
+Your settings are kept, the current version is kept as a backup
+(Go back to the previous version), and the tool restarts." || return
     ui_info "$t" "Downloading and checking v$REL_VERSION ..."
     selfupdate_stage "$REL_TARBALL" "$REL_VERSION" || { ui_msg "$t" "$SU_ERROR
 Nothing was changed."; return; }
