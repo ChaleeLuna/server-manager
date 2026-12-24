@@ -201,4 +201,98 @@ test_password_is_url_safe() {
     done
 }
 
+# --- Task 4: backups --------------------------------------------------------------------
+# fake PostgreSQL: DB_LIST databases, pg_dump writes DUMP_BYTES bytes (fails for DUMP_FAIL dbs)
+_fake_pg() {
+    _docker_reply() {
+        local a="$*"
+        case $a in
+            *"pg_dump -U postgres -Fc "*)
+                local d=${a##* }
+                [[ " ${DUMP_FAIL:-} " == *" $d "* ]] && { echo "pg_dump: error" >&2; return 1; }
+                head -c "${DUMP_BYTES:-100}" /dev/zero | tr '\0' x; return 0 ;;
+            *"pg_dumpall"*) echo "CREATE ROLE shop;"; return 0 ;;
+            *"pg_restore --list"*) return "${LIST_RC:-0}" ;;
+            *" -i "*)
+                case $(cat "$T/last_stdin") in
+                    *"SELECT datname FROM pg_database"*) printf '%s\n' ${DB_LIST:-} ;;
+                    *"pg_database_size"*) echo "${DB_SIZE_BYTES:-1000}" ;;
+                esac
+                return 0 ;;
+        esac
+        return 0
+    }
+    tg_load() { return 0; }
+    db_load
+}
+_old_dumps() { local d; for d in 01 02 03; do : >"$DB_BACKUP_DIR/$1_2026-12-${d}_0300.dump"; done; }
+
+test_backup_ok_trims_and_reports() {
+    _fake_pg; DB_KEEP_LOCAL=2; DB_LIST="shop"; _old_dumps shop
+    db_backup_run; assert_eq 0 $? "ok"
+    assert_eq 2 "$(ls "$DB_BACKUP_DIR"/shop_*.dump | wc -l)" "kept 2"
+    assert_true "newest kept" ls "$DB_BACKUP_DIR"/shop_"$(date +%F)"_*.dump
+    assert_true "roles saved" ls "$DB_BACKUP_DIR"/_roles_*.sql
+    assert_contains "$(cat "$T/tg.log")" "✅ Backup OK: 1 database(s)" "telegram"
+    assert_contains "$(cat "$T/tg.log")" "Google Drive not set up" "drive state"
+    assert_contains "$(cat "$STATE_DIR/db-last-backup")" "OK" "last backup line"
+}
+test_trim_does_not_touch_similar_names() {
+    _fake_pg; DB_KEEP_LOCAL=1; _old_dumps shop; _old_dumps shop_old
+    db_trim_local shop
+    assert_eq 1 "$(ls "$DB_BACKUP_DIR"/shop_2026*.dump | wc -l)" "shop trimmed"
+    assert_eq 3 "$(ls "$DB_BACKUP_DIR"/shop_old_*.dump | wc -l)" "shop_old untouched"
+}
+test_backup_empty_dump_is_failure() {
+    _fake_pg; DB_LIST="shop"; DUMP_BYTES=0; DB_KEEP_LOCAL=1; _old_dumps shop
+    db_backup_run; assert_eq 1 $? "failed"
+    assert_eq 3 "$(ls "$DB_BACKUP_DIR"/shop_*.dump | wc -l)" "nothing trimmed"
+    assert_contains "$(cat "$T/tg.log")" "❌ Backup FAILED" "failure sent"
+    assert_false "no temp left" ls "$DB_BACKUP_DIR"/.shop_*
+}
+test_backup_unreadable_dump_is_failure() {
+    _fake_pg; DB_LIST="shop"; LIST_RC=1
+    db_backup_run; assert_eq 1 $? "failed"
+    assert_false "no dump kept" ls "$DB_BACKUP_DIR"/shop_*.dump
+}
+test_backup_partial_trims_only_good() {
+    _fake_pg; DB_LIST="a b"; DUMP_FAIL="b"; DB_KEEP_LOCAL=1; _old_dumps a; _old_dumps b
+    db_backup_run; assert_eq 1 $? "not all ok"
+    assert_eq 1 "$(ls "$DB_BACKUP_DIR"/a_*.dump | wc -l)" "a trimmed"
+    assert_eq 3 "$(ls "$DB_BACKUP_DIR"/b_*.dump | wc -l)" "b untouched"
+    assert_contains "$(cat "$T/tg.log")" "Backup PARTIAL: failed: b" "telegram"
+}
+test_backup_refuses_low_disk() {
+    _fake_pg; DB_LIST="shop"; DB_SIZE_BYTES=999999999999999
+    db_backup_run; assert_eq 1 $? "refused"
+    assert_false "no dump attempted" grep -q pg_dump "$T/docker.log"
+    assert_contains "$(cat "$T/tg.log")" "not enough free disk" "telegram says why"
+}
+test_backup_lock() {
+    _fake_pg; DB_LIST="shop"
+    flock "$STATE_DIR/db-backup.lock" sleep 3 & sleep 0.5
+    db_backup_run; assert_eq 1 $? "refused"
+    assert_contains "$(cat "$T/ui.log")" "A backup is running" "message"
+    wait
+}
+test_backup_one_database() {
+    _fake_pg; DB_LIST="a b"
+    db_backup_run b
+    assert_true "b dumped" ls "$DB_BACKUP_DIR"/b_*.dump
+    assert_false "a not dumped" ls "$DB_BACKUP_DIR"/a_*.dump
+}
+test_schedule_writes_timer() {
+    has_systemd() { return 0; }; systemctl() { echo "systemctl $*" >>"$T/systemctl.log"; }
+    DB_UNIT_DIR=$T/units; mkdir -p "$DB_UNIT_DIR"; db_load
+    db_schedule_set 03:00
+    assert_true "timer" grep -q "OnCalendar=\*-\*-\* 03:00:00" "$DB_UNIT_DIR/server-manager-dbbackup.timer"
+    assert_true "service runs --db-backup" grep -q -- "--db-backup" "$DB_UNIT_DIR/server-manager-dbbackup.service"
+    db_load; assert_eq "03:00" "$DB_SCHEDULE" "saved"
+    db_schedule_set off
+    assert_false "timer removed" test -f "$DB_UNIT_DIR/server-manager-dbbackup.timer"
+}
+test_entry_flag_runs_backup() {
+    assert_true "flag handled" grep -q -- '--db-backup' /src/server-manager.sh
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

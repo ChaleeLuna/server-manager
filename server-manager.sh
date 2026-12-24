@@ -19,6 +19,7 @@
 #  Options
 #    SERVER_MANAGER_UI=plain|whiptail|dialog ./server-manager.sh   force a UI
 #    ./server-manager.sh --alerts-run    one alert check (used by the systemd timer)
+#    ./server-manager.sh --db-backup     back up PostgreSQL (used by the systemd timer)
 #  Requires: Linux, bash 4+, root (re-runs itself with sudo when needed)
 # =============================================================================
 
@@ -46,7 +47,7 @@ fi
 source "$LIB_DIR/core.sh"
 # shellcheck source=lib/ui.sh
 source "$LIB_DIR/ui.sh"
-[[ ${1:-} == --alerts-run ]] && SERVER_MANAGER_UI=plain      # background job: no screen
+[[ ${1:-} == --alerts-run || ${1:-} == --db-backup ]] && SERVER_MANAGER_UI=plain   # background job: no screen
 core_init || exit 1
 
 shopt -s nullglob
@@ -62,6 +63,10 @@ shopt -u nullglob
 
 if [[ ${1:-} == --alerts-run ]]; then
     alerts_run
+    exit $?
+fi
+if [[ ${1:-} == --db-backup ]]; then
+    db_backup_cli
     exit $?
 fi
 
