@@ -44,7 +44,7 @@ setup_env() {
     ui_text()  { echo "TEXT $1" >>"$T/ui.log"; cat >>"$T/ui.log"; }
     ui_info()  { :; }
     ui_yesno() { printf 'YESNO %s\n%s\n' "$1" "$2" >>"$T/ui.log"; [[ $(_answer) == yes ]]; }
-    ui_input() { printf 'INPUT %s\n%s\n' "$1" "$2" >>"$T/ui.log"; local a; a=$(_answer); [[ -n $a ]] || return 1; [[ $a == '<empty>' ]] && a=""; printf '%s' "$a"; }
+    ui_input() { printf 'INPUT %s\n%s\n' "$1" "$2" >>"$T/ui.log"; local a; a=$(_answer); [[ $a == "<cancel>" ]] && return 1; [[ -z $a ]] && a=${3:-}; printf '%s' "$a"; }
     ui_password() { ui_input "$@"; }
     ui_menu()  { printf 'MENU %s\n' "$1" >>"$T/ui.log"; local a; a=$(_answer); [[ -n $a ]] || return 1; printf '%s' "$a"; }
     run_visible() { shift; "$@"; }
@@ -113,5 +113,63 @@ test_mask_replaces_env_values_literally() {
     assert_eq "line two" "$(printf 'line two\n' | dp_mask nosuchapp)" "no .env passes through"
 }
 test_db_name() { assert_eq shop_web "$(dp_db_name shop-web)" "dash to underscore"; }
+
+# --- Task 2: compose override and checks ------------------------------------------------
+_app() { APP_NAME=shop APP_REPO=me/shop APP_BRANCH=main APP_SERVICE=web APP_PORT=3000 APP_LOCAL_PORT=18000 APP_MODE=$1 APP_DB=${2:-} APP_COMPOSE=docker-compose.prod.yml APP_HEALTH_PATH=/ APP_HOST="" APP_TS_PORT=""; }
+test_override_private() {
+    _app private; local y; y=$(dp_override_text web worker)
+    assert_contains "$y" 'ports: !reset ["127.0.0.1:18000:3000"]' "local port only"
+    assert_not_contains "$y" server-manager-web "no web net"; assert_not_contains "$y" worker "worker untouched"
+}
+test_override_public_with_db() {
+    _app public shop; local y; y=$(dp_override_text web worker)
+    assert_contains "$y" "app-shop" "alias"; assert_contains "$y" "default: {}" "keeps default"
+    assert_eq 2 "$(sed -n '/^services:/,/^networks:/p' <<<"$y" | grep -c 'server-manager-db')" "db net on both services"
+    assert_contains "$y" "external: true" "external nets"
+}
+test_check_refuses_public_port() {
+    _app private
+    _docker_reply() { [[ $* == *"config --format json"* ]] && echo '{"services":{"web":{"ports":[{"target":3000,"published":"18000","host_ip":"127.0.0.1"}]},"db":{"ports":[{"target":5432,"published":"5432","host_ip":""}]}}}'; return 0; }
+    assert_false refused dp_check_compose /rel
+    assert_contains "$DP_REASON" "service db publishes port 5432" "reason"
+}
+test_check_refuses_port_without_host_ip() {
+    _app private
+    _docker_reply() { [[ $* == *"config --format json"* ]] && echo '{"services":{"web":{},"api":{"ports":[{"target":8080,"published":"8080"}]}}}'; return 0; }
+    assert_false refused dp_check_compose /rel; assert_contains "$DP_REASON" "service api publishes port 8080" "reason"
+}
+test_check_refuses_host_network() {
+    _app private
+    _docker_reply() { [[ $* == *"config --format json"* ]] && echo '{"services":{"web":{"network_mode":"host"}}}'; return 0; }
+    assert_false refused dp_check_compose /rel; assert_contains "$DP_REASON" "network_mode: host" "reason"
+}
+test_check_missing_service() {
+    _app private
+    _docker_reply() { [[ $* == *"config --format json"* ]] && echo '{"services":{"api":{}}}'; return 0; }
+    assert_false refused dp_check_compose /rel; assert_contains "$DP_REASON" "service web is not in" "reason"
+}
+test_check_warns_relative_bind() {
+    _app private
+    _docker_reply() { [[ $* == *"config --format json"* ]] && echo '{"services":{"web":{"volumes":[{"type":"bind","source":"/rel/data","target":"/data"}]}}}'; return 0; }
+    local out rc; out=$(dp_check_compose /rel); rc=$?; assert_eq 0 "$rc" "still ok"
+    assert_contains "$out" "WARNING: web mounts /rel/data" "warned"
+}
+test_check_bad_compose_file() {
+    _app private
+    _docker_reply() { [[ $* == *"config --format json"* ]] && { echo "yaml: line 3: bad" >&2; return 1; }; return 0; }
+    assert_false refused dp_check_compose /rel; assert_contains "$DP_REASON" "yaml: line 3: bad" "compose error shown"
+}
+test_compose_version_floor() {
+    _docker_reply() { [[ $* == *"version --short"* ]] && echo 2.20.2; return 0; }
+    assert_false old dp_compose_version_ok; assert_contains "$DP_REASON" "have 2.20.2" "reason"
+    _docker_reply() { [[ $* == *"version --short"* ]] && echo v2.24.6; return 0; }
+    assert_true new dp_compose_version_ok
+    _docker_reply() { [[ $* == *"version --short"* ]] && echo 2.3.3; return 0; }
+    assert_false old2 dp_compose_version_ok
+}
+test_compose_argv() {
+    _app private; dp_compose /rel up -d
+    assert_contains "$(cat "$T/docker.log")" "docker compose -p sm-shop --project-directory /rel -f /rel/docker-compose.prod.yml -f $DP_APPS_DIR/shop/compose.server.yml up -d" "argv"
+}
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
