@@ -283,4 +283,37 @@ test_ts_serve_https_hint() {
     assert_contains "$DP_REASON" "turn on HTTPS Certificates" "hint"
 }
 
+# --- Task 5: online / offline / URL -----------------------------------------------------
+test_online_public_adds_dns_and_routes() {
+    _cf_ready_stub; _mkapp shop public shop.example.com 3000; dp_app_load shop
+    dp_cf_dns_add() { echo "dns_add $1" >>"$T/calls"; }; dp_cf_apply_ingress() { echo ingress >>"$T/calls"; }
+    dp_online; assert_eq $'dns_add shop.example.com\ningress' "$(cat "$T/calls")" "order"
+    assert_eq https://shop.example.com "$(dp_url)" "url"
+}
+test_online_public_dns_error() {
+    _cf_ready_stub; _mkapp shop public shop.example.com 3000; dp_app_load shop
+    dp_cf_dns_add() { DP_CF_ERROR="a DNS record for shop.example.com already exists and points elsewhere - not changed"; return 1; }
+    assert_false fails dp_online; assert_contains "$DP_REASON" "already exists" "reason"
+}
+test_online_public_without_cf_is_ok() {
+    _mkapp shop public shop.example.com 3000; dp_app_load shop
+    assert_true ok dp_online; assert_eq "no domain yet - use Quick test link" "$(dp_url)" "url"
+}
+test_online_private_serves() {
+    _mkapp shop private "" 3000; printf 'APP_TS_PORT=8443\nAPP_LOCAL_PORT=18000\n' >>"$DP_APPS_DIR/shop/app.conf"; dp_app_load shop
+    dp_online; assert_contains "$(cat "$T/tailscale.log")" "serve --bg --https=8443 http://127.0.0.1:18000" "serve"
+}
+test_url_none_mode() {
+    _mkapp shop none "" 3000; echo APP_LOCAL_PORT=18000 >>"$DP_APPS_DIR/shop/app.conf"; dp_app_load shop
+    assert_eq "http://127.0.0.1:18000 (this server only)" "$(dp_url)" "url"
+}
+test_offline_private_turns_serve_off() {
+    dp_offline private "" 8443; assert_contains "$(cat "$T/tailscale.log")" "serve --https=8443 off" "off"
+}
+test_offline_public_removes_dns_then_routes() {
+    _cf_ready_stub
+    dp_cf_dns_del() { echo "dns_del $1" >>"$T/calls"; }; dp_cf_apply_ingress() { echo ingress >>"$T/calls"; }
+    dp_offline public shop.example.com ""; assert_eq $'dns_del shop.example.com\ningress' "$(cat "$T/calls")" "both"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
