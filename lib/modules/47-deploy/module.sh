@@ -2,10 +2,11 @@
 # =============================================================================
 #  47-deploy - web apps from GitHub (self-hosted runner -> --deploy <app>),
 #              online via Cloudflare Tunnel (public) or Tailscale (private)
-#  config.sh  paths, app settings, names, masking
+#  config.sh     paths, app settings, names, masking   compose.sh  override, checks
+#  cloudflare.sh tunnel, routes, DNS, quick link       tailscale.sh serve
+#  online.sh     online / offline, URL                 release.sh  releases, build, health
+#  deploy.sh     deploy, rollback, lock, Telegram      runner.sh   GitHub runner, sudo rule
+#  apps.sh       add / edit / remove apps              menu.sh     menus     help.sh help
 # =============================================================================
 source_module_files "$(dirname "${BASH_SOURCE[0]}")"
-
-dp_menu() { ui_msg "Deploy" "Coming soon"; }
-
-register_module "Deploy" "web apps from GitHub, online via Cloudflare or Tailscale" dp_menu
+register_module "Deploy" "web apps from GitHub: Cloudflare or Tailscale" dp_menu

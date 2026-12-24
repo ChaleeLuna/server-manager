@@ -1,0 +1,70 @@
+# shellcheck shell=bash
+# =============================================================================
+#  47-deploy/help.sh - help text for the Deploy menu
+# =============================================================================
+
+dp_help_text() {
+    cat <<EOT
+HOW A DEPLOY WORKS
+  You push to the app's branch on GitHub. The app's runner on
+  this server checks the code out and runs:
+    sudo $(dp_base_dir)/server-manager.sh --deploy <app>
+  The tool copies the code into a new release, builds the
+  compose file, starts it and checks it: every service running
+  (healthy, if it has a healthcheck) and the app's port
+  answering, within 2 minutes.
+  OK: the app goes online, Telegram says "Deploy OK".
+  Not OK: the version before it starts again, Telegram says
+  "Deploy FAILED ... rolled back". A failed build leaves the
+  old version running.
+
+WHAT TO PUT IN THE REPO
+  - docker-compose.prod.yml (another name can be set per app).
+  - .github/workflows/deploy.yml - get it from:
+    Apps > Edit app, item Show workflow.
+  - Keep data in a named volume (volumes: [data:/data]), not
+    ./data: each release is a new folder, ./data starts empty.
+  - Do not publish ports to the outside: the tool publishes the
+    app's port on 127.0.0.1 itself. Docker ports skip the
+    firewall.
+  - Secrets go in the app's .env on this server, never in the
+    repo: Apps > Edit app, item Edit .env.
+
+GITHUB RUNNER
+  Each app has its own runner (GitHub gives runners per repo).
+  Token: GitHub: the repo / Settings / Actions / Runners /
+  New self-hosted runner, the value after --token (1 hour).
+
+CLOUDFLARE (public apps)
+  1. Your domain must be in Cloudflare: buy it there, or point
+     its nameservers to Cloudflare.
+  2. Cloudflare: My Profile / API Tokens / Create Token /
+     Custom token. Permissions:
+       Account · Cloudflare Tunnel · Edit
+       Zone · DNS · Edit
+       Zone · Zone · Read
+     Zone Resources: your domain(s).
+  3. Paste it in Cloudflare, item Connect. The tool makes the
+     tunnel, the DNS names and the routes. It never changes a
+     DNS record it did not make.
+  No domain yet? Cloudflare, item Quick test link, gives a
+  temporary trycloudflare.com address (new on every start).
+
+TAILSCALE (private apps)
+  Install and log in under Tailscale. Turn on
+  HTTPS Certificates in the Tailscale admin console (DNS page).
+  Each private app gets
+    https://<this server>.<tailnet>.ts.net:<port>
+
+SAFETY
+  Anyone who can push to these repos can run anything on this
+  server (a compose file can ask Docker for anything). Keep the
+  repos private, and:
+  - turn on 2FA or a passkey for your GitHub account,
+  - use only trusted actions in workflows (the tool's workflow
+    uses only actions/checkout),
+  - commit lock files (package-lock.json, poetry.lock, ...).
+EOT
+}
+
+dp_help() { dp_help_text | ui_text "Deploy help"; }

@@ -233,4 +233,8 @@ test_notags_database() {
         "Restore" "Restore into" "Backup schedule" "Google Drive"
 }
 
+test_notags_deploy() {
+    assert_notags /src/lib/modules/47-deploy/menu.sh "Deploy" "Apps" "Logs" "Cloudflare" "Tailscale"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

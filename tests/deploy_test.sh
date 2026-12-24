@@ -625,4 +625,27 @@ test_remove_app_keeps_volumes_and_db_by_default() {
     assert_false nodrop test -e "$T/calls"
 }
 
+# --- Task 10: menus, logs, help ---------------------------------------------------------
+test_menu_header_counts() {
+    _mkapp a none "" 1; _mkapp b none "" 2; dp_ts_dnsname() { echo srv.ts.net; }
+    assert_contains "$(dp_menu_header)" "2 app(s) · Cloudflare: not set up · Tailscale: srv.ts.net" "header"
+    _cf_ready_stub; CF_TUNNEL_NAME=server-manager-srv
+    assert_contains "$(dp_menu_header)" "Cloudflare: connected (server-manager-srv)" "connected"
+}
+test_help_mentions_trust_and_volumes() {
+    local h; h=$(dp_help_text)
+    assert_contains "$h" "2FA" "trust"; assert_contains "$h" "named volume" "volumes"; assert_contains "$h" "HTTPS Certificates" "tailscale"
+    assert_contains "$h" "Cloudflare Tunnel · Edit" "token permissions"; assert_contains "$h" ".github/workflows/deploy.yml" "workflow"
+}
+test_pick_app_item_text() {
+    _mkapp shop private "" 3000; printf '2026-12-24 10:00:00\tshop\tabcdef1\tOK\thttps://x\n' >"$DP_HISTORY"
+    ANSWERS=shop; dp_pick_app "Pick" >/dev/null
+    assert_contains "$(cat "$T/ui.log")" "MENU Pick" "menu shown"
+    assert_eq "private · not installed · last: OK 2026-12-24 10:00" "$(dp_app_line shop)" "item text"
+}
+test_history_text_newest_first() {
+    printf '2026-12-01 10:00:00\ta\t1111111\tOK\tu1\n2026-12-02 10:00:00\tb\t2222222\tFAILED\tboom\n' >"$DP_HISTORY"
+    local t; t=$(dp_history_text); assert_eq b "$(awk 'NR==1{print $3}' <<<"$t")" "newest first"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
