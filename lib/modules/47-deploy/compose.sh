@@ -16,7 +16,7 @@ dp_override_text() {
         [[ $s == "$APP_SERVICE" || -n $APP_DB ]] || continue
         echo "  $s:"
         if [[ $s == "$APP_SERVICE" ]]; then
-            echo "    ports: !reset [\"127.0.0.1:$APP_LOCAL_PORT:$APP_PORT\"]"
+            echo "    ports: !override [\"127.0.0.1:$APP_LOCAL_PORT:$APP_PORT\"]"
         fi
         if [[ ($s == "$APP_SERVICE" && $APP_MODE == public) || -n $APP_DB ]]; then
             echo "    networks:"
@@ -41,13 +41,14 @@ dp_compose() {
         -f "$(dp_app_dir "$APP_NAME")/compose.server.yml" "$@"
 }
 
-# dp_compose_version_ok  - compose 2.24+ is needed for "!reset"
+# dp_compose_version_ok  - compose 2.24.4+ is needed for "!override"
 dp_compose_version_ok() {
-    local v maj min
+    local v maj min pat
     v=$(docker compose version --short 2>/dev/null); v=${v#v}
-    IFS=. read -r maj min _ <<<"$v"
-    if [[ $maj =~ ^[0-9]+$ && $min =~ ^[0-9]+$ ]] && (( maj > 2 || (maj == 2 && min >= 24) )); then return 0; fi
-    DP_REASON="docker compose 2.24 or newer is needed (have ${v:-none}) - update Docker"
+    IFS=. read -r maj min pat <<<"$v"; pat=${pat%%[!0-9]*}
+    if [[ $maj =~ ^[0-9]+$ && $min =~ ^[0-9]+$ ]] &&
+       (( maj > 2 || (maj == 2 && (min > 24 || (min == 24 && ${pat:-0} >= 4))) )); then return 0; fi
+    DP_REASON="docker compose 2.24.4 or newer is needed (have ${v:-none}) - update Docker"
     return 1
 }
 

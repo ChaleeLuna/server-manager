@@ -118,7 +118,7 @@ test_db_name() { assert_eq shop_web "$(dp_db_name shop-web)" "dash to underscore
 _app() { APP_NAME=shop APP_REPO=me/shop APP_BRANCH=main APP_SERVICE=web APP_PORT=3000 APP_LOCAL_PORT=18000 APP_MODE=$1 APP_DB=${2:-} APP_COMPOSE=docker-compose.prod.yml APP_HEALTH_PATH=/ APP_HOST="" APP_TS_PORT=""; }
 test_override_private() {
     _app private; local y; y=$(dp_override_text web worker)
-    assert_contains "$y" 'ports: !reset ["127.0.0.1:18000:3000"]' "local port only"
+    assert_contains "$y" 'ports: !override ["127.0.0.1:18000:3000"]' "local port only"
     assert_not_contains "$y" server-manager-web "no web net"; assert_not_contains "$y" worker "worker untouched"
 }
 test_override_public_with_db() {
@@ -166,6 +166,10 @@ test_compose_version_floor() {
     assert_true new dp_compose_version_ok
     _docker_reply() { [[ $* == *"version --short"* ]] && echo 2.3.3; return 0; }
     assert_false old2 dp_compose_version_ok
+    _docker_reply() { [[ $* == *"version --short"* ]] && echo 2.24.3; return 0; }
+    assert_false patch dp_compose_version_ok
+    _docker_reply() { [[ $* == *"version --short"* ]] && echo 2.26.1-4; return 0; }
+    assert_true debian dp_compose_version_ok
 }
 test_compose_argv() {
     _app private; dp_compose /rel up -d
