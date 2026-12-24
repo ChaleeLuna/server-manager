@@ -28,9 +28,9 @@ Shown ONCE - copy it now and send it to '$u' privately.
 
 ask_new_password() { # username  -> prints password
     local p1 p2 choice
-    choice=$(ui_menu "Password for $1" "How do you want to set the password?" \
-        type "Type a password" \
-        gen  "Generate a random 16-character password") || return 1
+    choice=$(UI_NOTAGS=1 ui_menu "Password for $1" "How do you want to set the password?" \
+        type "Type it - I choose the password myself" \
+        gen  "Generate - a random 16-character password") || return 1
     if [[ $choice == gen ]]; then
         p1=$(LC_ALL=C tr -dc 'A-Za-z0-9@#%+=_' </dev/urandom | head -c 16)
         ui_msg "Generated password" "Password for '$1':
@@ -153,8 +153,11 @@ Keep them?"; then
         groups=("${keep[@]}")
     fi
 
-    sudo_mode=$(ui_menu "Add user (4/4): admin rights" "Give '$u' administrator (sudo) rights?
-sudo lets a user run commands as root. Only give it to people who manage the server."         no     "No - normal user (recommended)"         full   "Yes - full sudo, asks the user's own password"         nopass "Yes - full sudo WITHOUT password (only for automation)") || return
+    sudo_mode=$(UI_NOTAGS=1 ui_menu "Add user (4/4): admin rights" "Give '$u' administrator (sudo) rights?
+sudo lets a user run commands as root. Only give it to people who manage the server." \
+        no     "No - normal user (recommended)" \
+        full   "Yes, full sudo - asks the user's own password" \
+        nopass "Yes, sudo without password - only for automation") || return
 
     # --- create -------------------------------------------------------------
     local args=(-m -s /bin/bash)
@@ -204,10 +207,10 @@ The owner runs this on THEIR computer and sends you the output:
 user_delete() {
     local u rm_home=0 opt
     u=$(pick_user "Delete user" f_modifiable "No user can be deleted: root and your own account ($ADMIN) are protected.") || return
-    opt=$(ui_menu "Delete '$u'" "What should happen to the home folder ($(getent passwd "$u" | cut -d: -f6))?" \
-        keep   "Delete account, KEEP the home folder" \
-        backup "Back up home to /root/server-manager-backup, then delete all" \
-        remove "Delete account AND home folder (cannot undo)") || return
+    opt=$(UI_NOTAGS=1 ui_menu "Delete '$u'" "What should happen to the home folder ($(getent passwd "$u" | cut -d: -f6))?" \
+        keep   "Keep home - delete the account, keep the home folder" \
+        backup "Back up home - save to /root/server-manager-backup, delete all" \
+        remove "Delete all - account AND home folder (cannot be undone)") || return
     ui_yesno "Confirm delete" "Really delete user '$u'?
 All running programs of '$u' will be stopped.
 
@@ -237,19 +240,19 @@ user_edit_menu() {
     u=$(pick_user "Edit user") || return
     while :; do
         user_exists "$u" || return
-        c=$(ui_menu "Edit: $u" "Name: $(getent passwd "$u" | cut -d: -f5)   Status: $(user_flags "$u")
+        c=$(UI_NOTAGS=1 ui_menu "Edit: $u" "Name: $(getent passwd "$u" | cut -d: -f5)   Status: $(user_flags "$u")
 Groups: $(id -nG "$u")" \
-            reset   "Reset password (generate new one, shown once)" \
-            passwd  "Set password by typing it" \
-            name    "Change full name / note" \
-            shell   "Change login shell (bash, nologin ...)" \
-            groups  "Choose extra groups (sudo, docker, www-data ...)" \
-            primary "Change primary group (owner group of new files)" \
-            rename  "Rename login name (moves home folder too)" \
-            home    "Change home folder" \
-            expire  "Account expiry date (auto-disable on a date)" \
-            age     "Password max age (force change every N days)" \
-            force   "Force password change at next login") || return
+            reset   "Reset password - a new one is made and shown once" \
+            passwd  "Set password - type it myself" \
+            name    "Full name - change the name / note" \
+            shell   "Login shell - bash, nologin ..." \
+            groups  "Extra groups - sudo, docker, www-data ..." \
+            primary "Primary group - the group that owns new files" \
+            rename  "Rename login - new login name, moves the home folder too" \
+            home    "Home folder - change where it is" \
+            expire  "Expiry date - the account turns off on a date" \
+            age     "Password max age - force a change every N days" \
+            force   "Force change - new password at the next login") || return
         case $c in
             reset)  ui_yesno "Reset password" "Generate a new password for '$u'? The old one stops working." && user_reset_password "$u" ;;
             passwd) v=$(ask_new_password "$u") && set_password "$u" "$v" && ui_msg "Password" "Password changed for '$u'." ;;

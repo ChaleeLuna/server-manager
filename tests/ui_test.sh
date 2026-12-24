@@ -136,4 +136,15 @@ test_notags_monitor_network_alerts() {
     assert_notags /src/lib/modules/12-alerts/module.sh "Alerts" "Choose alerts" "Alert limits"
 }
 
+test_notags_users() {
+    assert_notags /src/lib/modules/20-users/module.sh "User Management"
+    assert_notags /src/lib/modules/20-users/users.sh 'Password for $1' "Add user (4/4): admin rights" "Delete '\$u'" 'Edit: $u'
+    assert_notags /src/lib/modules/20-users/access.sh "Access control"
+    assert_notags /src/lib/modules/20-users/groups.sh "Groups"
+    assert_notags /src/lib/modules/20-users/perms.sh "Permissions" 'sudo: $u' "ACL"
+    assert_notags /src/lib/modules/20-users/root.sh "Root account" "Enable root"
+    assert_notags /src/lib/modules/20-users/help.sh "Help"
+    assert_notags /src/lib/shared/sshkeys.sh 'SSH keys: $u'
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

@@ -6,17 +6,17 @@
 group_menu() {
     local c g v
     while :; do
-        c=$(ui_menu "Groups" "A group is a set of users that share the same rights.
+        c=$(UI_NOTAGS=1 ui_menu "Groups" "A group is a set of users that share the same rights.
 Add a user to a group to give them what the group can do." \
-            list    "List groups with members" \
+            list    "List groups - every group with its members (only shows)" \
             guide   "Group guide - what every group on this server is" \
-            add     "Create a group" \
-            delete  "Delete a group" \
-            rename  "Rename a group" \
-            members "Choose members (checklist)" \
-            addm    "Add one user to a group" \
-            delm    "Remove one user from a group" \
-            view    "View one group" \
+            add     "Create a group - a new, empty group" \
+            delete  "Delete a group - remove it (its users stay)" \
+            rename  "Rename a group - same members, new name" \
+            members "Choose members - tick the users of a group" \
+            addm    "Add a member - put one user in a group" \
+            delm    "Remove a member - take one user out of a group" \
+            view    "View a group - its members and what it is for (only shows)" \
             help    "Help - primary vs extra groups") || return
         case $c in
             list)    group_list ;;

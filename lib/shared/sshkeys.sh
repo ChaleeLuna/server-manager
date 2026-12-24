@@ -17,11 +17,11 @@ has_ssh_key() { (( $(count_ssh_keys "$1") > 0 )); }
 user_keys_menu() { # user
     local u="$1" c
     while :; do
-        c=$(ui_menu "SSH keys: $u" "$(count_ssh_keys "$u") key(s) in $(auth_keys_file "$u")
+        c=$(UI_NOTAGS=1 ui_menu "SSH keys: $u" "$(count_ssh_keys "$u") key(s) in $(auth_keys_file "$u")
 A key lets '$u' log in without a password - safer and needed if you turn off SSH passwords." \
-            list   "List keys" \
-            add    "Add a key (paste the .pub line)" \
-            remove "Remove a key") || return
+            list   "List keys - every key that can log in (only shows)" \
+            add    "Add a key - paste the .pub line" \
+            remove "Remove a key - that key can no longer log in") || return
         case $c in
             list)   user_keys_list "$u" ;;
             add)    user_add_key "$u" ;;

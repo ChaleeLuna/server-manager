@@ -6,7 +6,7 @@
 help_menu() {
     local c
     while :; do
-        c=$(ui_menu "Help" "Pick a topic:" \
+        c=$(UI_NOTAGS=1 ui_menu "Help" "Pick a topic:" \
             users  "Users - UID, home, shell, status flags" \
             groups "Groups - primary vs extra, dangerous groups" \
             access "Access control - lock vs ban vs block SSH" \

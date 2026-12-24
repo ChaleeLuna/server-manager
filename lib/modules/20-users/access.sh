@@ -9,16 +9,16 @@ access_menu() {
     local c u nb nl ns
     while :; do
         nb=$(access_count f_banned); nl=$(access_count f_locked); ns=$(ssh_denied_list | wc -l)
-        c=$(ui_menu "Access control" "Banned: $nb   Locked: $nl   SSH-blocked: $ns
+        c=$(UI_NOTAGS=1 ui_menu "Access control" "Banned: $nb   Locked: $nl   SSH-blocked: $ns
 Lock = no password login | Ban = no login at all | Block SSH = no remote login" \
-            ban      "BAN account - lock + expire + nologin + kick (undo: Unban)" \
-            unban    "Unban account ($nb banned)" \
-            lock     "Lock password (SSH keys still work)" \
-            unlock   "Unlock password ($nl locked)" \
-            sshdeny  "Block SSH login for a user" \
-            sshallow "Unblock SSH login ($ns blocked)" \
-            kick     "Kill all sessions / programs of a user" \
-            report   "Report: banned / locked / expired / SSH-blocked" \
+            ban      "Ban - no login at all: lock, expire, kick (undo: Unban)" \
+            unban    "Unban - give a banned account its login back ($nb banned)" \
+            lock     "Lock password - no password login, SSH keys still work" \
+            unlock   "Unlock password - allow password login again ($nl locked)" \
+            sshdeny  "Block SSH - this user can no longer log in remotely" \
+            sshallow "Unblock SSH - allow remote login again ($ns blocked)" \
+            kick     "Kill sessions - end every login and program of a user" \
+            report   "Report - banned, locked, expired, SSH-blocked (only shows)" \
             help     "Help - which one should I use?") || return
         case $c in
             ban)      u=$(pick_user "Ban user" f_bannable "No user can be banned: everyone is already banned or protected (root / you).") \

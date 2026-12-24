@@ -6,20 +6,21 @@
 source_module_files "$(dirname "${BASH_SOURCE[0]}")"
 
 users_menu() {
-    local c
+    local c sys
     while :; do
-        c=$(ui_menu "User Management" "Users: $(collect_users | wc -l)   sudo group: ${SUDO_GROUP:-none}   root: $(root_summary)" \
-            list    "List users (table)" \
-            info    "User details - groups, status, last logins" \
-            add     "Add a new user (password generated)" \
+        if (( SHOW_SYSTEM )); then sys="ON - choose to hide them"; else sys="OFF - choose to show them"; fi
+        c=$(UI_NOTAGS=1 ui_menu "User Management" "Users: $(collect_users | wc -l)   sudo group: ${SUDO_GROUP:-none}   root: $(root_summary)" \
+            list    "List users - table of every user (only shows)" \
+            info    "User details - groups, status, last logins (only shows)" \
+            add     "Add user - new account, a password is made for you" \
             edit    "Edit user - password, shell, groups, rename ..." \
-            keys    "SSH keys of a user - add / list / remove" \
-            delete  "Delete a user" \
-            access  "Access control - lock / ban / block SSH / kick" \
-            groups  "Groups - create, delete, members, what each means" \
-            perms   "Permissions - sudo, chown, chmod, folder ACL" \
-            root    "Root account - disable / enable root login" \
-            system  "Show system accounts in lists: $( (( SHOW_SYSTEM )) && echo "ON - hide" || echo "OFF - show")" \
+            keys    "SSH keys - add, list or remove the login keys of a user" \
+            delete  "Delete user - remove an account (asks about its home folder)" \
+            access  "Access control - lock, ban, block SSH, kill sessions" \
+            groups  "Groups - create, delete, members, what each group means" \
+            perms   "Permissions - sudo, file owner, rwx rights, folder ACL" \
+            root    "Root account - disable or enable logging in as root" \
+            system  "Show system accounts - now $sys" \
             help    "Help - what all of this means") || return
         case $c in
             list)   user_list ;;

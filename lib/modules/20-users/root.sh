@@ -110,13 +110,13 @@ Continue?" || return 1
 root_menu() {
     local c
     while :; do
-        c=$(ui_menu "Root account" "Password: $(root_pw_state)   SSH: PermitRootLogin $(root_ssh_state)
+        c=$(UI_NOTAGS=1 ui_menu "Root account" "Password: $(root_pw_state)   SSH: PermitRootLogin $(root_ssh_state)
 Admins who can still sudo: $(root_admins | tr '\n' ' ')" \
-            status   "Status and explanation" \
-            disable  "DISABLE root completely (password + SSH) - recommended" \
-            pwlock   "Lock root password only (keeps SSH key login)" \
-            enable   "ENABLE root again (password + SSH)" \
-            setpw    "Set a new root password" \
+            status   "Status - what is on now, explained (only shows)" \
+            disable  "Disable root - password and SSH login off (recommended)" \
+            pwlock   "Lock root password - SSH key login still works" \
+            enable   "Enable root again - password and SSH (asks how)" \
+            setpw    "Set root password - type a new one" \
             help     "Help - what does disabling root do?") || return
         case $c in
             status)  root_status_page ;;
@@ -167,10 +167,10 @@ Continue?" || return
 
 root_enable() {
     local m out
-    m=$(ui_menu "Enable root" "How should root be allowed to log in?" \
-        keys    "Unlock password, SSH with key only (safer)" \
-        full    "Unlock password, SSH with password too (least safe)" \
-        local   "Unlock password, keep SSH blocked") || return
+    m=$(UI_NOTAGS=1 ui_menu "Enable root" "How should root be allowed to log in?" \
+        keys    "SSH with key only - unlock password, SSH by key (safer)" \
+        full    "SSH with password - password login over SSH too (least safe)" \
+        local   "No SSH - unlock password, root SSH stays blocked") || return
     out=$(usermod -U root 2>&1) && log "OK   usermod -U root"
     if [[ $(root_pw_state) != set ]]; then
         ui_yesno "Enable root" "Root has no password yet (normal on Ubuntu), so it cannot be unlocked.

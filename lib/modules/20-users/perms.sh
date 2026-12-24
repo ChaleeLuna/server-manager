@@ -22,17 +22,17 @@ $(cat "$TMP_FILE")"
 perm_menu() {
     local c u
     while :; do
-        c=$(ui_menu "Permissions" "sudo  = let a user run commands as root
+        c=$(UI_NOTAGS=1 ui_menu "Permissions" "sudo  = let a user run commands as root
 chown = change who owns a file     chmod = change read/write/run rights
 ACL   = give one extra user/group access to a folder" \
-            sudo     "Grant sudo (full / no password / some commands)" \
-            unsudo   "Revoke sudo" \
-            sudolist "Who has sudo" \
-            chown    "Change owner of a file / folder" \
-            chmod    "Change mode (rwx) of a file / folder" \
-            acl      "Give a user/group access to a folder (ACL)" \
-            unacl    "Remove a user/group ACL from a folder" \
-            show     "Show permissions of a path" \
+            sudo     "Grant sudo - admin rights: full, no password or some commands" \
+            unsudo   "Revoke sudo - take admin rights away from a user" \
+            sudolist "Who has sudo - users with admin rights (only shows)" \
+            chown    "Change owner - who owns a file / folder (chown)" \
+            chmod    "Change mode - read / write / run rights (chmod)" \
+            acl      "Give access - one more user/group can use a folder (ACL)" \
+            unacl    "Remove access - take an ACL entry off a folder" \
+            show     "Show permissions - owner, mode and ACL of a path (only shows)" \
             help     "Help - how permissions work") || return
         case $c in
             sudo)     u=$(pick_user "Grant sudo" f_not_sudo "Every user already has sudo.") && perm_sudo_grant "$u" ;;
@@ -50,11 +50,11 @@ ACL   = give one extra user/group access to a folder" \
 
 perm_sudo_grant() { # user
     local u="$1" m cmds
-    m=$(ui_menu "sudo: $u" "What kind of admin rights for '$u'?" \
-        full   "Full sudo - asks the user's own password" \
-        nopass "Full sudo WITHOUT password (scripts/automation, risky)" \
-        cmds   "Only specific commands (e.g. restart nginx)" \
-        group  "Add to the '${SUDO_GROUP:-sudo}' group (same as full)") || return
+    m=$(UI_NOTAGS=1 ui_menu "sudo: $u" "What kind of admin rights for '$u'?" \
+        full   "Full sudo - the user types their own password" \
+        nopass "Full sudo, no password - for scripts / automation (risky)" \
+        cmds   "Some commands only - e.g. restart nginx" \
+        group  "Sudo group - add to '${SUDO_GROUP:-sudo}' (same as full sudo)") || return
     case $m in
         full)   sudo_write "$u" "ALL=(ALL:ALL) ALL" ;;
         nopass) sudo_write "$u" "ALL=(ALL:ALL) NOPASSWD: ALL" ;;
@@ -152,15 +152,17 @@ Install it:  apt install acl   or   dnf install acl"; return; }
     local p who kind rights r=()
     p=$(ask_path "ACL") || return
     if [[ $1 == remove ]]; then perm_acl_remove "$p"; return; fi
-    kind=$(ui_menu "ACL" "Who gets the access?" u "One user" g "A group") || return
+    kind=$(UI_NOTAGS=1 ui_menu "ACL" "Who gets the access?" \
+        u "One user - give access to a single user" \
+        g "A group - give access to every member of a group") || return
     if [[ $kind == u ]]; then who=$(pick_user "ACL user") || return
     else who=$(pick_group "ACL group") || return; fi
     [[ -d $p ]] && ui_yesno "ACL" "Apply to everything inside $p, and to new files created later (recursive + default)?" && r=(-R)
 
-    rights=$(ui_menu "ACL" "Rights for '$who' on $p:" \
-        rX   "Read only (open folders, read files)" \
-        rwX  "Read + write" \
-        none "No access (explicit deny)") || return
+    rights=$(UI_NOTAGS=1 ui_menu "ACL" "Rights for '$who' on $p:" \
+        rX   "Read only - open folders, read files" \
+        rwX  "Read and write - also create, change and delete files" \
+        none "No access - deny this user / group on purpose") || return
     [[ $rights == none ]] && rights="---"
     run setfacl "${r[@]}" -m "$kind:$who:$rights" "$p" || return
     (( ${#r[@]} )) && run setfacl -R -d -m "$kind:$who:$rights" "$p"
