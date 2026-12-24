@@ -238,7 +238,8 @@ help_safe() {
 A SAFE SERVER IN 6 STEPS (do them in this order)
 
   1. Your own admin account
-     Add user > yes to sudo. Log in with it instead of root.
+     User Management > Add user > Yes, full sudo.
+     Log in with it instead of root.
 
   2. An SSH key for that account
      User Management > SSH keys > Add. Then test a new login:
@@ -249,11 +250,12 @@ A SAFE SERVER IN 6 STEPS (do them in this order)
      From then on you use:  sudo -i
 
   4. SSH keys only
-     SSH Manager > Password login > turn OFF.
+     SSH Manager > Password login (answer Yes to turn it OFF).
      Keep your session open and test a new login before closing it.
 
   5. fail2ban
-     Security > fail2ban > Install (also turn on Firewall).
+     Security > fail2ban (it offers to install it). Also turn on
+     Security > Firewall.
 
   6. Every month: Security > Security audit, Updates
      Ban accounts nobody uses, review sudo / docker members.

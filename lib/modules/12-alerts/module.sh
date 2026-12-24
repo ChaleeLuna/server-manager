@@ -214,7 +214,7 @@ HOW IT WORKS
   server-manager-alerts.timer) checks the server and sends a
   Telegram message when something is wrong:
     PROBLEM    when it starts       (e.g. disk 92% full)
-    STILL      every few hours while it lasts (Limits > Remind)
+    STILL      every few hours while it lasts (Alert limits > Reminder)
     RESOLVED   when it is fixed
   Events (SSH login, reboot, out-of-memory kill) are sent once.
 

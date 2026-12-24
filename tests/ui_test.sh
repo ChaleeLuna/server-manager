@@ -174,4 +174,53 @@ test_notags_rest() {
     assert_notags /src/lib/shared/packages.sh "Reboot"
 }
 
+# shown_names <dir>  - every name an admin can see: menu titles and item names
+# (the part of an item's text before " - "), lower case, one per line
+shown_names() {
+    local d="$1"
+    {
+        grep -rhoE 'ui_(menu|checklist) "[^"]+"' "$d" | sed -E 's/^ui_[a-z]+ "//; s/"$//'
+        grep -rhoE 'register_module +[^ ]+ +"[^"]+"' "$d" | sed -E 's/.*"(.*)"/\1/'
+        grep -rhE '^[[:space:]]+[A-Za-z0-9_.@/:+-]+[[:space:]]+"[A-Za-z]' "$d" |
+            sed -E 's/^[[:space:]]+[^[:space:]]+[[:space:]]+"([^"]*)".*/\1/; s/ - .*//'
+        grep -rhoE '(audit|chk|back)=\(?[a-z]* ?"[A-Z][^"]*"' "$d" | sed -E 's/.*"([^"]*)"/\1/; s/ - .*//'
+    } | tr 'A-Z' 'a-z' | sort -u
+}
+
+# stale_breadcrumbs <dir>  - "Menu > Item" references whose Item no screen shows
+stale_breadcrumbs() {
+    local names line seg prev n ok
+    names=$(shown_names "$1")
+    grep -rhoE '[A-Z][A-Za-z&() ]*( > [A-Za-z][A-Za-z0-9&()/ -]*)+' "$1" | sort -u |
+    while IFS= read -r line; do
+        prev=""
+        while IFS= read -r seg; do
+            seg=$(sed -E 's/  .*//; s/ - .*//; s/[[:space:]).-]+$//' <<<"$seg" | tr 'A-Z' 'a-z')
+            if [[ -n $prev ]]; then
+                ok=""
+                while IFS= read -r n; do
+                    [[ -z $n ]] && continue
+                    if [[ $seg == "$n"* || $n == "$seg"* ]]; then ok=1; break; fi
+                done <<<"$names"
+                [[ -n $ok ]] || echo "$line  -> '$seg'"
+            fi
+            prev=$seg
+        done < <(sed 's/ > /\n/g' <<<"$line")
+    done
+}
+
+test_breadcrumbs_match_items() {
+    assert_eq "" "$(stale_breadcrumbs /src/lib)" "breadcrumbs naming no shown item"
+}
+
+test_stale_breadcrumb_is_caught() {
+    mkdir -p "$T/lib"
+    printf '%s\n' 'c=$(UI_NOTAGS=1 ui_menu "Tools" "h" \' \
+        '    a  "Open ports - what listens" ) || return' \
+        'echo "See: Tools > Open ports, then Tools > Closed doors."' >"$T/lib/m.sh"
+    local out; out=$(stale_breadcrumbs "$T/lib")
+    assert_contains "$out" "'closed doors'" "stale one found"
+    assert_eq 1 "$(grep -c . <<<"$out")" "only the stale one"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
