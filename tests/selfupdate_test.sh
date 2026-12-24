@@ -107,4 +107,61 @@ test_fetch_offline() {
     assert_contains "$REL_ERROR" "Could not reach GitHub" "error"
 }
 
+# ---- Task 2: download and check (staging) ---------------------------------------------
+test_stage_ok() {
+    local tb; tb=$(make_release 1.1.0)
+    assert_true "stage" selfupdate_stage "file://$tb" 1.1.0
+    assert_eq "$(su_new_dir)" "$SU_STAGED" "staged path"
+    assert_true "has main script" test -x "$SU_STAGED/server-manager.sh"
+    assert_contains "$(cat "$SU_STAGED/lib/core.sh")" 'VERSION="1.1.0"' "new version"
+    assert_contains "$(cat "$BASE_DIR/lib/core.sh")" 'VERSION="1.0.0"' "install untouched"
+}
+
+test_stage_owner() {
+    chown -R 1234:1234 "$BASE_DIR"
+    local tb; tb=$(make_release 1.1.0)
+    selfupdate_stage "file://$tb" 1.1.0
+    assert_eq "1234:1234" "$(stat -c %u:%g "$SU_STAGED/lib/core.sh")" "owner"
+}
+
+test_stage_version_mismatch() {
+    local tb; tb=$(make_release 1.1.0 1.0.0)
+    assert_false "stage" selfupdate_stage "file://$tb" 1.1.0
+    assert_contains "$SU_ERROR" "VERSION" "error"
+    assert_false "staging removed" test -e "$(su_new_dir)"
+}
+
+_add_broken() { echo 'if then fi' >"$1/lib/broken.sh"; }
+test_stage_syntax_error() {
+    local tb; tb=$(make_release 1.1.0 1.1.0 _add_broken)
+    assert_false "stage" selfupdate_stage "file://$tb" 1.1.0
+    assert_contains "$SU_ERROR" "broken.sh" "error"
+}
+
+_drop_main() { rm "$1/server-manager.sh"; }
+test_stage_missing_file() {
+    local tb; tb=$(make_release 1.1.0 1.1.0 _drop_main)
+    assert_false "stage" selfupdate_stage "file://$tb" 1.1.0
+    assert_contains "$SU_ERROR" "server-manager.sh" "error"
+}
+
+test_stage_corrupt_tarball() {
+    echo "not a tarball" >"$T/bad.tar.gz"
+    assert_false "stage" selfupdate_stage "file://$T/bad.tar.gz" 1.1.0
+    assert_contains "$SU_ERROR" "unpack" "error"
+    assert_false "staging removed" test -e "$(su_new_dir)"
+}
+
+test_stage_download_fails() {
+    assert_false "stage" selfupdate_stage "file:///nonexistent.tar.gz" 1.1.0
+    assert_contains "$SU_ERROR" "download" "error"
+}
+
+test_stage_leftover_dir() {
+    mkdir -p "$(su_new_dir)"; touch "$(su_new_dir)/junk"
+    local tb; tb=$(make_release 1.1.0)
+    assert_true "stage" selfupdate_stage "file://$tb" 1.1.0
+    assert_false "junk gone" test -e "$SU_STAGED/junk"
+}
+
 run_tests "${1:-}"

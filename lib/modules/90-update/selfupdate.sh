@@ -67,3 +67,35 @@ release_fetch() {
 
 # For the menu label (through `cached`): the latest released version, or nothing
 selfupdate_latest_version() { release_fetch && echo "$REL_VERSION"; }
+
+# ---- staging: download, unpack and check a release next to the install folder ----------
+su_new_dir()  { printf '%s/.%s-new' "$(dirname "$BASE_DIR")" "$(basename "$BASE_DIR")"; }
+su_prev_dir() { printf '%s.prev' "$BASE_DIR"; }
+
+_su_stage_fail() { SU_ERROR=$1; rm -rf "$(su_new_dir)" "$(su_new_dir).tar.gz"; return 1; }
+
+# selfupdate_stage <tarball_url> <version> -> 0 with SU_STAGED, or 1 with SU_ERROR (nothing left behind)
+selfupdate_stage() {
+    local url="$1" ver="$2" dir tgz f bad="" nv
+    SU_STAGED="" SU_ERROR=""
+    dir=$(su_new_dir); tgz="$dir.tar.gz"
+    rm -rf "$dir" "$tgz"
+    mkdir -p "$dir" || { _su_stage_fail "Could not create $dir."; return 1; }
+    curl -fsSL --max-time 120 -o "$tgz" "$url" 2>/dev/null \
+        || { _su_stage_fail "Could not download the release."; return 1; }
+    tar -xzf "$tgz" --strip-components=1 -C "$dir" 2>/dev/null \
+        || { _su_stage_fail "Could not unpack the release (damaged download?)."; return 1; }
+    rm -f "$tgz"
+    for f in server-manager.sh lib/core.sh; do
+        [[ -f $dir/$f ]] || { _su_stage_fail "The release is missing $f."; return 1; }
+    done
+    while IFS= read -r -d '' f; do
+        bash -n "$f" 2>/dev/null || bad+="${f#"$dir"/} "
+    done < <(find "$dir" -name '*.sh' -print0)
+    [[ -z $bad ]] || { _su_stage_fail "The release has syntax errors in: $bad"; return 1; }
+    nv=$(sed -n 's/^VERSION="\(.*\)"/\1/p' "$dir/lib/core.sh")
+    [[ $nv == "$ver" ]] || { _su_stage_fail "VERSION in the release ($nv) does not match its tag ($ver)."; return 1; }
+    chown -R "$(stat -c %u:%g "$BASE_DIR")" "$dir"
+    chmod +x "$dir/server-manager.sh"
+    SU_STAGED=$dir
+}
