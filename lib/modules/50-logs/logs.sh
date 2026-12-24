@@ -101,7 +101,9 @@ log_web() {
 
 web_access_summary() { # access log
     local f="$1" c
-    c=$(ui_menu "Access log" "$f" summary "Summary - top visitors, pages, errors" raw "Last $LOG_LINES lines") || return
+    c=$(UI_NOTAGS=1 ui_menu "Access log" "$f" \
+        summary "Summary - top visitors, pages, errors" \
+        raw     "Last lines - the newest $LOG_LINES lines as they are") || return
     [[ $c == raw ]] && { log_file_view "$f" "Access log"; return; }
     {
         echo "Last 10000 requests of $f"
@@ -198,10 +200,10 @@ log_pick_file() {
 
 log_follow() {
     local c f
-    c=$(ui_menu "Follow live" "New lines appear as they happen. Ctrl+C returns here." \
-        system "Everything (system journal)" \
-        auth   "Logins (SSH)" \
-        file   "A log file...") || return
+    c=$(UI_NOTAGS=1 ui_menu "Follow live" "New lines appear as they happen. Ctrl+C returns here." \
+        system "Everything - the whole system journal" \
+        auth   "Logins - SSH logins only" \
+        file   "A log file - choose one from /var/log") || return
     case $c in
         file) log_pick_file_path f || return ;;
     esac

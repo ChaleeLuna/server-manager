@@ -9,7 +9,7 @@ disk_explore() {
     while :; do
         ui_info "Disk usage" "Measuring $dir - this can take a minute on big disks..."
         items=()
-        [[ $dir != / ]] && items+=(".." "up to $(dirname "$dir")")
+        [[ $dir != / ]] && items+=(".." "Up one folder - $(dirname "$dir")")
         total=""
         while read -r size path; do
             if [[ $path == "$dir" ]]; then total=$size; continue; fi
@@ -73,12 +73,12 @@ Choose a file to see what you can do with it." "${items[@]}") || return
 file_actions() { # path
     local f="$1" c users
     users=$(command -v fuser >/dev/null && fuser "$f" 2>/dev/null | xargs)
-    c=$(ui_menu "File" "$f
+    c=$(UI_NOTAGS=1 ui_menu "File" "$f
 Size: $(du -h "$f" | cut -f1)   Changed: $(date -r "$f" '+%F %H:%M')   Owner: $(stat -c %U "$f")
 $( [[ -n $users ]] && echo "IN USE by process $users")" \
-        info     "What is it? (type, package)" \
-        empty    "Empty it (keep the file, size 0) - for big log files" \
-        delete   "Delete it") || return
+        info     "What is it - file type and the package it belongs to" \
+        empty    "Empty it - keep the file, size 0 (for big log files)" \
+        delete   "Delete it - remove the file (cannot be undone)") || return
     case $c in
         info)   { file "$f" 2>/dev/null; echo; echo "Belongs to package: $(dpkg -S "$f" 2>/dev/null || rpm -qf "$f" 2>/dev/null || echo "none (created by a program or a user)")"; } | ui_text "File info" ;;
         empty)  _protected_path "$f" && { ui_msg "Not allowed" "$f is a system file."; return; }

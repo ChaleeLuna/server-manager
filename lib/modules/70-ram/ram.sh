@@ -75,13 +75,13 @@ limits_menu() {
     has_systemd || { ui_msg "Memory limits" "This needs systemd, which is not running here."; return; }
     local c
     while :; do
-        c=$(ui_menu "Memory limits" "A limit stops one program from eating all RAM and taking the whole
+        c=$(UI_NOTAGS=1 ui_menu "Memory limits" "A limit stops one program from eating all RAM and taking the whole
 server down. Over the limit the program is slowed, then restarted -
 the rest of the server keeps working." \
-            list    "Show services with their memory and limits" \
-            set     "Set a limit on a service" \
-            remove  "Remove a limit" \
-            docker  "Docker containers - memory and limits") || return
+            list    "Show limits - services, memory used and limits (only shows)" \
+            set     "Set a limit - cap how much RAM one service may use" \
+            remove  "Remove a limit - the service may use any RAM again" \
+            docker  "Docker containers - memory used and limits") || return
         case $c in
             list)   { printf 'RAM\tLIMIT\tSERVICE\n'; _service_mem_rows; } | table 3 | ui_text "Services by memory" ;;
             set)    limit_set ;;

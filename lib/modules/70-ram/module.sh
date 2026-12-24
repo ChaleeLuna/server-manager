@@ -9,12 +9,12 @@ ram_menu() {
     local c total avail
     while :; do
         total=$(ram_kb); avail=$(avail_kb)
-        c=$(ui_menu "RAM Manager" "RAM $(bar $(( (total - avail) * 100 / total )) 12) $(human_kb $(( total - avail ))) of $(human_kb "$total") used, $(human_kb "$avail") available
+        c=$(UI_NOTAGS=1 ui_menu "RAM Manager" "RAM $(bar $(( (total - avail) * 100 / total )) 12) $(human_kb $(( total - avail ))) of $(human_kb "$total") used, $(human_kb "$avail") available
 Swap: $( (( $(swap_kb) )) && human_kb "$(swap_kb)" || echo none)" \
-            status  "Memory status - who uses the RAM" \
-            limits  "Memory limit per app - set or remove" \
-            swap    "Swap - create, resize, remove, swappiness" \
-            oom     "Programs killed for lack of memory" \
+            status  "Memory status - which programs use the RAM (only shows)" \
+            limits  "Memory limits - cap the RAM one app can use" \
+            swap    "Swap - create, resize or remove, swappiness" \
+            oom     "Out-of-memory kills - programs stopped for lack of RAM" \
             help    "Help - what the numbers mean") || return
         case $c in
             status) ram_status ;;

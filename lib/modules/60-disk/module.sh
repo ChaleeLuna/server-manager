@@ -9,14 +9,14 @@ disk_menu() {
     local c worst wmnt
     while :; do
         read -r worst wmnt < <(disk_usage_list | sort -rn | head -n1)
-        c=$(ui_menu "Disk Manager" "Fullest disk: $wmnt $(bar "${worst:-0}" 10) ${worst:-0}%   Free on /: $(human_kb "$(df -Pk / | awk 'NR == 2 {print $4}')")
+        c=$(UI_NOTAGS=1 ui_menu "Disk Manager" "Fullest disk: $wmnt $(bar "${worst:-0}" 10) ${worst:-0}%   Free on /: $(human_kb "$(df -Pk / | awk 'NR == 2 {print $4}')")
 Keep at least 15% free - a full disk breaks databases and logins." \
-            overview "Disks and partitions - size, used, free, type" \
-            folders  "Biggest folders - open them to dig in" \
-            files    "Biggest files - see, empty or delete" \
-            cleanup  "Free disk space - caches, old logs, packages" \
-            deleted  "Deleted files still using space" \
-            help     "Help - when the disk is full") || return
+            overview "Disks and partitions - size, used, free, type (only shows)" \
+            folders  "Biggest folders - open them to see what takes the space" \
+            files    "Biggest files - see, empty or delete them" \
+            cleanup  "Free disk space - remove caches, old logs, packages" \
+            deleted  "Deleted but open - files still holding space (only shows)" \
+            help     "Help - what to do when the disk is full") || return
         case $c in
             overview) disks_overview ;;
             folders)  disk_explore / ;;

@@ -124,7 +124,7 @@ optimize_check_menu() {
         n=$(opt_issue_count)
         if (( n )); then text="$n thing(s) to improve. Pick one to see why it matters and fix it."
         else text="All good - nothing to improve right now."; fi
-        c=$(ui_menu "Optimization check" "$text
+        c=$(UI_NOTAGS=1 ui_menu "Optimization check" "$text
 [!!] fix now   [!] recommended   [i] info / optional   [ok] fine" "${items[@]}") || return
         opt_detail "$c"
     done

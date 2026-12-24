@@ -11,12 +11,12 @@ optimize_menu() {
     while :; do
         ui_info "Optimization" "Checking the server..."
         opt_scan; n=$(opt_issue_count)
-        if (( n )); then chk="Optimization check - $n to improve  <- start here"
-        else chk="Optimization check - all good"; fi
-        c=$(ui_menu "Optimization" "Tunes the kernel, network and system settings for speed and stability.
+        if (( n )); then chk="Optimization check - $n thing(s) to improve, start here"
+        else chk="Optimization check - all good, see every check"; fi
+        c=$(UI_NOTAGS=1 ui_menu "Optimization" "Tunes the kernel, network and system settings for speed and stability.
 Every change is recorded and can be undone." \
             check    "$chk" \
-            changes  "Changes made by this tool (undo)" \
+            changes  "Changes made by this tool - see or undo each one" \
             help     "Help - what each setting does") || return
         case $c in
             check)    optimize_check_menu ;;

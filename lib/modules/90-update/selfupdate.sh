@@ -158,7 +158,7 @@ selfupdate_foreign_entry() {
 tool_menu_label() {
     local latest; latest=$(SU_TIMEOUT=5 cached release 3600 selfupdate_latest_version)
     if [[ -n $latest ]] && version_newer "$latest" "$VERSION"; then echo "Update $APP - v$latest available"
-    else echo "Update $APP (v$VERSION)"; fi
+    else echo "Update $APP - v$VERSION, check for a new version"; fi
 }
 
 tool_update() {

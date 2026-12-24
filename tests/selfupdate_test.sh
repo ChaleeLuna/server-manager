@@ -260,7 +260,7 @@ test_menu_label() {
     _api_for 1.1.0
     assert_eq "Update server-manager - v1.1.0 available" "$(tool_menu_label)" "newer"
     cache_clear release; _api_for 1.0.0
-    assert_eq "Update server-manager (v1.0.0)" "$(tool_menu_label)" "same"
+    assert_eq "Update server-manager - v1.0.0, check for a new version" "$(tool_menu_label)" "same"
 }
 
 test_rollback_flow() {

@@ -156,4 +156,22 @@ test_notags_security_ssh() {
     assert_notags /src/lib/modules/40-ssh/ssh.sh "SSH port change" "Root login over SSH"
 }
 
+test_notags_rest() {
+    local m=/src/lib/modules
+    assert_notags $m/50-logs/module.sh "Log Viewer"
+    assert_notags $m/50-logs/logs.sh "Access log" "Follow live"
+    assert_notags $m/60-disk/module.sh "Disk Manager"
+    assert_notags $m/60-disk/disk.sh "File"
+    assert_notags $m/60-disk/cleanup.sh "Free disk space"
+    assert_notags $m/70-ram/module.sh "RAM Manager"
+    assert_notags $m/70-ram/ram.sh "Memory limits"
+    assert_notags $m/70-ram/swap.sh "Swap" "Swap size" "Swappiness"
+    assert_notags $m/80-optimize/module.sh "Optimization"
+    assert_notags $m/80-optimize/check.sh "Optimization check"
+    assert_notags $m/85-system/module.sh "Server Settings"
+    assert_notags $m/85-system/system.sh "Timezone" "Date & time" "Language (locale)" "Power"
+    assert_notags $m/90-update/module.sh "Updates"
+    assert_notags /src/lib/shared/packages.sh "Reboot"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

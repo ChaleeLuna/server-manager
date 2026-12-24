@@ -78,16 +78,17 @@ Programs could be killed. Try again when the server is less busy."; return 1
 }
 
 swap_menu() {
-    local c sw
+    local c sw have
     while :; do
         sw=$(swap_kb)
-        c=$(ui_menu "Swap" "Swap = disk space used as emergency RAM. Slow, but it stops programs
+        if (( sw )); then have=" (you already have swap)"; else have=""; fi
+        c=$(UI_NOTAGS=1 ui_menu "Swap" "Swap = disk space used as emergency RAM. Slow, but it stops programs
 from being killed when RAM is full.
 Now: $( (( sw )) && echo "$(human_kb "$sw") swap, $(human_kb $(( sw - $(swapfree_kb) ))) used" || echo "no swap")   swappiness: $(sysctl -n vm.swappiness 2>/dev/null)" \
-            status   "Show swap details" \
-            create   "Create swap file$( (( sw )) && echo " (already have swap)")" \
-            resize   "Change swap file size" \
-            remove   "Remove swap file" \
+            status   "Details - swap files, size and use (only shows)" \
+            create   "Create swap file - asks the size$have" \
+            resize   "Resize swap file - choose a new size" \
+            remove   "Remove swap file - turn it off and delete it" \
             swappy   "Swappiness - how early swap is used") || return
         case $c in
             status) swap_status ;;
@@ -112,7 +113,7 @@ Without swap, programs are killed when RAM is full." && swap_remove \
 
 _swap_pick_size() {
     local rec; rec=$(swap_size_mb)
-    ui_menu "Swap size" "RAM: $(human_kb "$(ram_kb)")   Free disk on /: $(human_kb "$(df -Pk / | awk 'NR == 2 {print $4}')")
+    UI_NOTAGS=1 ui_menu "Swap size" "RAM: $(human_kb "$(ram_kb)")   Free disk on /: $(human_kb "$(df -Pk / | awk 'NR == 2 {print $4}')")
 Recommended: $rec MB." \
         1024 "1 GB" 2048 "2 GB$( [[ $rec == 2048 ]] && echo "  (recommended)")" \
         4096 "4 GB$( [[ $rec == 4096 ]] && echo "  (recommended)")" 8192 "8 GB"
@@ -139,10 +140,10 @@ swap_status() {
 
 swappiness_menu() {
     local c
-    c=$(ui_menu "Swappiness" "Now: $(sysctl -n vm.swappiness 2>/dev/null). How early Linux moves idle memory to swap." \
-        10 "Servers (recommended) - swap only when RAM is nearly full" \
-        30 "Middle" \
-        60 "Linux default - swaps quite early") || return
+    c=$(UI_NOTAGS=1 ui_menu "Swappiness" "Now: $(sysctl -n vm.swappiness 2>/dev/null). How early Linux moves idle memory to swap." \
+        10 "10 - servers (recommended): swap only when RAM is nearly full" \
+        30 "30 - middle" \
+        60 "60 - Linux default: swaps quite early") || return
     opt_sysctl_undo swappiness quiet 2>/dev/null
     if [[ $c != 60 ]]; then
         opt_sysctl_apply swappiness "swappiness $c" vm.swappiness="$c" vm.vfs_cache_pressure=50

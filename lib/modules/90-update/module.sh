@@ -13,12 +13,12 @@ update_menu() {
         reboot_needed && status+="
 [!] Reboot needed to finish earlier updates (Server Settings > Power)."
         back=()
-        prev=$(selfupdate_prev_version) && back=(rollback "Go back to the previous version (v$prev)")
-        c=$(ui_menu "Updates" "$status" \
-            check    "Check now - refresh and list waiting updates" \
-            security "Install security updates only (safest)" \
-            all      "Install all updates" \
-            auto     "Automatic security updates - on / off" \
+        prev=$(selfupdate_prev_version) && back=(rollback "Go back to the previous version - v$prev of $APP")
+        c=$(UI_NOTAGS=1 ui_menu "Updates" "$status" \
+            check    "Check now - list waiting updates (installs nothing)" \
+            security "Install security updates - only security fixes (safest)" \
+            all      "Install all updates - every waiting package (asks first)" \
+            auto     "Automatic updates - install security fixes daily, on / off" \
             tool     "$(tool_menu_label)" \
             "${back[@]}" \
             help     "Help - how to update safely") || return

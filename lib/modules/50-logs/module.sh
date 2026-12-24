@@ -11,23 +11,23 @@ LOG_LINES=300          # how many lines a log page shows
 logs_menu() {
     local c
     while :; do
-        c=$(ui_menu "Log Viewer" "Logs record what happens on the server. Start with 'Recent errors'.
+        c=$(UI_NOTAGS=1 ui_menu "Log Viewer" "Logs record what happens on the server. Start with 'Recent errors'.
 Newest lines are at the BOTTOM of each page." \
-            errors   "Recent errors - what went wrong (24 h)" \
-            logins   "Logins - SSH successes, failures, attackers" \
-            service  "Log of one service (web server, database ...)" \
-            system   "System log - everything (last $LOG_LINES lines)" \
-            kernel   "Kernel - hardware, disk, out-of-memory" \
+            errors   "Recent errors - what went wrong in the last 24 hours" \
+            logins   "Logins - SSH logins that worked, failed, and attackers" \
+            service  "Service log - one service: web server, database ..." \
+            system   "System log - everything, last $LOG_LINES lines" \
+            kernel   "Kernel - hardware, disk and out-of-memory messages" \
             boot     "Boot - problems during the last start" \
-            web      "Web server logs (nginx / apache)" \
-            firewall "Firewall - blocked connections" \
-            fail2ban "fail2ban - bans and unbans" \
-            updates  "Package installs and updates" \
-            tool     "Changes made with this tool (audit log)" \
-            search   "Search all logs for a word" \
-            file     "Open any log file in /var/log" \
-            follow   "Follow a log live (Ctrl+C to stop)" \
-            help     "Help - reading logs") || return
+            web      "Web server logs - nginx / apache access and errors" \
+            firewall "Firewall - connections the firewall blocked" \
+            fail2ban "fail2ban - who was banned and unbanned" \
+            updates  "Updates - package installs and updates" \
+            tool     "Changes made with this tool - what was changed, when" \
+            search   "Search - find a word in all logs" \
+            file     "Log files - open any file in /var/log" \
+            follow   "Follow live - new lines as they happen (Ctrl+C stops)" \
+            help     "Help - how to read logs") || return
         case $c in
             errors)   log_errors ;;
             logins)   log_logins ;;

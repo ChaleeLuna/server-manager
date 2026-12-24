@@ -14,38 +14,38 @@ cleanup_menu() {
 
     case $pm in
         apt) kb=$(_du_kb /var/cache/apt/archives)
-             items+=(pkgcache "Downloaded package files      $(human_kb "$kb")" ON)
+             items+=(pkgcache "Downloaded package files - $(human_kb "$kb")" ON)
              n=$(apt-get -s autoremove 2>/dev/null | grep -c '^Remv')
-             (( n > 0 )) && items+=(autoremove "Unused packages + old kernels  $n package(s)" ON) ;;
+             (( n > 0 )) && items+=(autoremove "Unused packages and old kernels - $n package(s)" ON) ;;
         dnf) kb=$(_du_kb /var/cache/dnf)
-             items+=(pkgcache "Package cache                 $(human_kb "$kb")" ON)
-             items+=(autoremove "Unused packages (dnf autoremove)" ON) ;;
+             items+=(pkgcache "Package cache - $(human_kb "$kb")" ON)
+             items+=(autoremove "Unused packages - dnf autoremove" ON) ;;
     esac
 
     if has_systemd; then
-        items+=(journal "System logs: shrink to 200 MB  (now $(journal_usage))" ON)
+        items+=(journal "System logs - shrink to 200 MB (now $(journal_usage))" ON)
     fi
     kb=$(find /var/log -type f \( -name '*.gz' -o -name '*.[0-9]' -o -name '*.old' \) -print0 2>/dev/null | du -ck --files0-from=- 2>/dev/null | tail -n1 | cut -f1)
-    (( ${kb:-0} > 0 )) && items+=(oldlogs "Old rotated logs (*.gz, *.1)   $(human_kb "$kb")" ON)
+    (( ${kb:-0} > 0 )) && items+=(oldlogs "Old rotated logs (*.gz, *.1) - $(human_kb "$kb")" ON)
 
     kb=$(find /tmp /var/tmp -xdev -type f -atime +10 -print0 2>/dev/null | du -ck --files0-from=- 2>/dev/null | tail -n1 | cut -f1)
-    (( ${kb:-0} > 0 )) && items+=(tmp "Temp files unused 10+ days     $(human_kb "$kb")" ON)
+    (( ${kb:-0} > 0 )) && items+=(tmp "Temp files unused 10+ days - $(human_kb "$kb")" ON)
 
     kb=$(_du_kb /var/lib/systemd/coredump)
-    (( kb > 0 )) && items+=(coredump "Crash dumps                    $(human_kb "$kb")" ON)
+    (( kb > 0 )) && items+=(coredump "Crash dumps - $(human_kb "$kb")" ON)
 
     if command -v snap >/dev/null; then
         n=$(snap list --all 2>/dev/null | awk '/disabled/' | wc -l)
-        (( n > 0 )) && items+=(snap "Old snap versions              $n" ON)
+        (( n > 0 )) && items+=(snap "Old snap versions - $n" ON)
     fi
     if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
-        items+=(docker "Docker: stopped containers, unused images, build cache" OFF)
+        items+=(docker "Docker - stopped containers, unused images, build cache" OFF)
     fi
 
     if (( ${#items[@]} == 0 )); then
         ui_msg "Free disk space" "Nothing to clean - the server is already tidy."; return
     fi
-    sel=$(ui_checklist "Free disk space" "Free on /: $(human_kb "$(_root_free_kb)")
+    sel=$(UI_NOTAGS=1 ui_checklist "Free disk space" "Free on /: $(human_kb "$(_root_free_kb)")
 Tick what to remove (all safe; docker is off by default). Enter = clean." "${items[@]}") || return
     [[ -n $sel ]] || return
 

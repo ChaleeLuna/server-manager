@@ -8,15 +8,15 @@ source_module_files "$(dirname "${BASH_SOURCE[0]}")"
 system_menu() {
     local c
     while :; do
-        c=$(ui_menu "Server Settings" "Name: $(hostname)   Time: $(date '+%a %d %b %H:%M')   Zone: $(current_tz)
+        c=$(UI_NOTAGS=1 ui_menu "Server Settings" "Name: $(hostname)   Time: $(date '+%a %d %b %H:%M')   Zone: $(current_tz)
 Clock sync: $(time_synced && echo "on, in sync" || echo "NOT in sync")" \
-            hostname "Hostname - the server's name" \
+            hostname "Hostname - change the server's name" \
             timezone "Timezone - now $(current_tz)" \
-            time     "Date & time - automatic sync" \
-            locale   "Language (locale)" \
-            cron     "Scheduled tasks - cron jobs and timers" \
-            power    "Power - reboot / shut down / scheduled" \
-            help     "Help") || return
+            time     "Date & time - automatic clock sync, or set by hand" \
+            locale   "Language (locale) - message language, date format" \
+            cron     "Scheduled tasks - cron jobs and timers (only shows)" \
+            power    "Power - reboot or shut down, now or later" \
+            help     "Help - what each setting does") || return
         case $c in
             hostname) hostname_change ;;
             timezone) timezone_menu ;;

@@ -49,11 +49,11 @@ opt_run_updates() {
 opt_reboot() {
     local c pkgs
     pkgs=$(sort -u /var/run/reboot-required.pkgs 2>/dev/null | xargs)
-    c=$(ui_menu "Reboot" "A reboot finishes kernel / system library updates.${pkgs:+
+    c=$(UI_NOTAGS=1 ui_menu "Reboot" "A reboot finishes kernel / system library updates.${pkgs:+
 Updated: $pkgs}" \
-        tonight "Schedule for 03:00 tonight (recommended)" \
-        now     "Reboot NOW (everyone is disconnected)" \
-        cancel  "Cancel a scheduled reboot") || return
+        tonight "Tonight - reboot at 03:00 (recommended)" \
+        now     "Now - reboot right away, everyone is disconnected" \
+        cancel  "Cancel - stop a scheduled reboot") || return
     case $c in
         tonight) run shutdown -r 03:00 "Scheduled reboot by server-manager" && ui_msg "Reboot" "Reboot scheduled for 03:00. Cancel with this menu or: shutdown -c" ;;
         now)     ui_yesno "Reboot NOW" "Reboot the server now? All sessions and services stop for a minute." \

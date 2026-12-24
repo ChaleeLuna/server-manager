@@ -47,12 +47,12 @@ _tz_list() {
 
 timezone_menu() {
     local c region items=() z tz
-    c=$(ui_menu "Timezone" "Now: $(current_tz)   Server time: $(date '+%H:%M')   UTC: $(date -u '+%H:%M')
+    c=$(UI_NOTAGS=1 ui_menu "Timezone" "Now: $(current_tz)   Server time: $(date '+%H:%M')   UTC: $(date -u '+%H:%M')
 Affects log times, cron jobs and scheduled reboots. Many admins keep
 servers on UTC; pick your own zone if you read logs in local time." \
-        Asia/Bangkok "Thailand (UTC+7)" \
+        Asia/Bangkok "Thailand - Asia/Bangkok (UTC+7)" \
         UTC          "UTC - world standard time" \
-        pick         "Choose from the full list") || return
+        pick         "Other - choose from the full list") || return
     if [[ $c == pick ]]; then
         for z in $(_tz_list | grep / | cut -d/ -f1 | sort -u); do items+=("$z" ""); done
         region=$(ui_menu "Timezone" "Region:" "${items[@]}") || return
@@ -76,12 +76,12 @@ Already-running programs may keep the old time until they restart."
 # ---- clock sync ---------------------------------------------------------------------
 time_menu() {
     local c
-    c=$(ui_menu "Date & time" "$(timedatectl 2>/dev/null | grep -E 'Local time|Universal time|synchronized|NTP service' | sed 's/^ *//')
+    c=$(UI_NOTAGS=1 ui_menu "Date & time" "$(timedatectl 2>/dev/null | grep -E 'Local time|Universal time|synchronized|NTP service' | sed 's/^ *//')
 A wrong clock breaks HTTPS, logins with 2FA and log timelines." \
-        status "Full time status" \
-        on     "Automatic time sync ON (recommended)" \
-        off    "Automatic time sync OFF" \
-        set    "Set date/time by hand (only when sync is off)") || return
+        status "Status - full time and sync status (only shows)" \
+        on     "Sync ON - set the clock from the internet (recommended)" \
+        off    "Sync OFF - stop automatic clock sync" \
+        set    "Set by hand - type the date and time (only when sync is off)") || return
     case $c in
         status) { timedatectl 2>&1; echo; timedatectl timesync-status 2>/dev/null || chronyc tracking 2>/dev/null; } | ui_text "Time status" ;;
         on)     opt_fix_time ;;
@@ -99,13 +99,13 @@ locale_menu() {
     local cur c
     cur=$(localectl status 2>/dev/null | awk -F= '/LANG=/ {print $2; exit}')
     [[ -n $cur ]] || cur=$(awk -F= '/^LANG=/ {gsub(/"/, "", $2); print $2}' /etc/default/locale /etc/locale.conf 2>/dev/null | head -n1)
-    c=$(ui_menu "Language (locale)" "Now: ${cur:-not set}
+    c=$(UI_NOTAGS=1 ui_menu "Language (locale)" "Now: ${cur:-not set}
 Sets the language of command messages and the date / number format.
 English is recommended on servers: error messages are easier to search." \
-        en_US.UTF-8 "English (recommended)" \
-        C.UTF-8     "Minimal, always available" \
-        th_TH.UTF-8 "Thai date / number format and messages" \
-        custom      "Type another (e.g. en_GB.UTF-8)") || return
+        en_US.UTF-8 "English - en_US.UTF-8 (recommended)" \
+        C.UTF-8     "Minimal - C.UTF-8, always available" \
+        th_TH.UTF-8 "Thai - th_TH.UTF-8, Thai date / number format" \
+        custom      "Other - type one (e.g. en_GB.UTF-8)") || return
     if [[ $c == custom ]]; then
         c=$(ui_input "Locale" "Locale name:" "en_GB.UTF-8") || return
         [[ $c =~ ^[A-Za-z_]+(\.[A-Za-z0-9-]+)?(@[a-z]+)?$ ]] || { ui_msg "Locale" "Invalid name."; return; }
@@ -161,11 +161,11 @@ power_menu() {
     local c sched
     sched=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager ScheduledShutdown 2>/dev/null \
         | awk '$3 > 0 {print $2}' | tr -d '"')
-    c=$(ui_menu "Power" "Up since: $(uptime -s 2>/dev/null)   ($(uptime -p 2>/dev/null))${sched:+
+    c=$(UI_NOTAGS=1 ui_menu "Power" "Up since: $(uptime -s 2>/dev/null)   ($(uptime -p 2>/dev/null))${sched:+
 Scheduled: $sched}" \
-        reboot   "Reboot - now or tonight 03:00" \
-        shutdown "Shut down (turn OFF)" \
-        cancel   "Cancel a scheduled reboot / shutdown") || return
+        reboot   "Reboot - now or tonight at 03:00 (asks which)" \
+        shutdown "Shut down - turn the server OFF" \
+        cancel   "Cancel - stop a scheduled reboot / shutdown") || return
     case $c in
         reboot)   opt_reboot ;;
         shutdown) ui_yesno "Shut down" "Turn the server OFF?
