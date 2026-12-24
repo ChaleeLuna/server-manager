@@ -16,6 +16,9 @@ that matters reports to Telegram the same way Alerts already do.
 - **Telegram messages** (same format as Alerts: host, text, time) when these succeed:
   create DB, create DB user, backup, restore, upload to Google Drive. Failures of
   the same actions are reported too.
+- Apps (designed later) run in **docker compose** and connect to this **central**
+  PostgreSQL over a shared Docker network.
+- Backups go to Google Drive **unencrypted** (owner's choice).
 - Builder's call, stated to the user and not objected to: the tool **owns one
   PostgreSQL** per server (it creates and manages it); it does not adopt Postgres
   containers from app compose files.
@@ -72,6 +75,11 @@ All fixed menus use `UI_NOTAGS=1` and the "<Item> - <what it does>" style (see
 - No "access from other servers" in v1 *(builder's call)*: Docker publishes ports
   around UFW, so a public port would be protected by the password only. Help says so
   and points to an SSH tunnel for remote admin tools.
+- Network: the container joins an external Docker network **`server-manager-db`**
+  (the tool creates it if missing). Apps reach the database at host
+  `server-manager-postgres`, port 5432, by adding to their compose file:
+  `networks: { server-manager-db: { external: true } }` and listing it on their
+  service. The 127.0.0.1 port stays for tools on the host and SSH tunnels.
 - `env_file: postgres.env`, volume to the data folder, `healthcheck` with
   `pg_isready`.
 - Memory: no limit by default (RAM Manager can set one later).
@@ -89,8 +97,9 @@ last backup (time, local OK / Drive OK).
   Delete requires typing the database name and always takes a backup first.
 - **DB users** - list / Create a user (random password, optionally owner of a new or
   existing database; grants all on that database only) / Change password / Delete a
-  user / Show connection info (host, port, database, user, password and a ready
-  `postgresql://` URL, shown on screen only).
+  user / Show connection info, shown on screen only: for apps in Docker -
+  `postgresql://user:pass@server-manager-postgres:5432/db` plus the compose
+  `networks:` lines to paste; for the host - `127.0.0.1:<PORT>`.
 - **Backup now** - every database, or one picked.
 - **Restore** - pick a backup (local list, or "From Google Drive" which downloads
   first), pick the target database (the original by default, or a new name), then
