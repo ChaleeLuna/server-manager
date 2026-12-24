@@ -1,0 +1,119 @@
+# shellcheck shell=bash
+# =============================================================================
+#  47-deploy/config.sh - paths, app settings (app.conf), names, free ports,
+#                        hiding .env values in output
+# =============================================================================
+
+DP_APPS_DIR="$CONF_DIR/apps"                    # <app>/app.conf, .env, compose.server.yml
+DP_SRV=/srv/apps                                # <app>/releases/<stamp>-<sha7>, <app>/current
+DP_RUNNER_DIR=/opt/actions-runner               # <app>/ = one GitHub runner per app
+DP_RUNNER_USER=gh-runner
+DP_RUNNER_HOME=/var/lib/gh-runner
+DP_SUDOERS=/etc/sudoers.d/server-manager-deploy
+DP_WEB_NET=server-manager-web                   # cloudflared <-> public apps
+DP_CF_CONF="$CONF_DIR/cloudflare.conf"
+DP_CFD_DIR="$CONF_DIR/cloudflared"
+DP_CFD_CT=server-manager-cloudflared
+DP_HISTORY="$STATE_DIR/deploy-history.log"
+DP_KEEP=5 DP_BUILD_TIMEOUT=1200 DP_WAIT=120 DP_POLL=3
+
+APP_KEYS=(APP_REPO APP_BRANCH APP_COMPOSE APP_SERVICE APP_PORT APP_MODE APP_HOST
+          APP_TS_PORT APP_LOCAL_PORT APP_HEALTH_PATH APP_DB)
+
+dp_valid_app()    { [[ $1 =~ ^[a-z][a-z0-9-]{0,30}$ ]]; }
+dp_valid_repo()   { [[ $1 =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; }
+dp_valid_branch() { [[ $1 =~ ^[A-Za-z0-9._/-]+$ ]]; }
+dp_valid_host()   { [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; }
+dp_valid_port()   { [[ $1 =~ ^[0-9]{1,5}$ ]] && (( $1 >= 1 && $1 <= 65535 )); }
+dp_valid_path()   { [[ $1 =~ ^/[A-Za-z0-9._~/?=\&%-]*$ ]]; }
+dp_valid_service(){ [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+
+dp_app_dir() { printf '%s/%s' "$DP_APPS_DIR" "$1"; }
+
+dp_app_defaults() {
+    APP_REPO="" APP_BRANCH=main APP_COMPOSE=docker-compose.prod.yml APP_SERVICE="" APP_PORT=""
+    APP_MODE=none APP_HOST="" APP_TS_PORT="" APP_LOCAL_PORT="" APP_HEALTH_PATH=/ APP_DB=""
+}
+
+# dp_app_load <app>  - APP_NAME + APP_* from app.conf; only known keys with good values
+dp_app_load() {
+    dp_valid_app "${1:-}" || return 1
+    APP_NAME=$1
+    dp_app_defaults
+    local f; f="$(dp_app_dir "$1")/app.conf"
+    [[ -f $f ]] || return 1
+    local k v ok
+    while IFS='=' read -r k v; do
+        case $k in
+            APP_REPO)        dp_valid_repo "$v" ;;
+            APP_BRANCH)      dp_valid_branch "$v" ;;
+            APP_COMPOSE)     [[ $v =~ ^[A-Za-z0-9._/-]+$ && $v != *..* ]] ;;
+            APP_SERVICE)     dp_valid_service "$v" ;;
+            APP_PORT|APP_TS_PORT|APP_LOCAL_PORT) dp_valid_port "$v" ;;
+            APP_MODE)        [[ $v == public || $v == private || $v == none ]] ;;
+            APP_HOST)        dp_valid_host "$v" ;;
+            APP_HEALTH_PATH) dp_valid_path "$v" ;;
+            APP_DB)          db_valid_name "$v" ;;
+            *)               false ;;
+        esac && ok=1 || ok=""
+        [[ -n $ok ]] && printf -v "$k" '%s' "$v"
+    done <"$f"
+    return 0
+}
+
+dp_app_save() {
+    local d k; d=$(dp_app_dir "$APP_NAME")
+    mkdir -p "$d"; chmod 700 "$d"
+    ( umask 077
+      { echo "# server-manager app settings: $APP_NAME"
+        for k in "${APP_KEYS[@]}"; do printf '%s=%s\n' "$k" "${!k}"; done; } >"$d/app.conf" )
+    chmod 600 "$d/app.conf"
+}
+
+dp_list_apps() {
+    local f
+    for f in "$DP_APPS_DIR"/*/app.conf; do
+        [[ -f $f ]] || continue
+        f=${f%/app.conf}; f=${f##*/}
+        dp_valid_app "$f" && echo "$f"
+    done | sort
+}
+
+# dp_free_port <start>  - first port not listening and not given to an app
+dp_free_port() {
+    local p=$1 taken
+    taken=$(cat "$DP_APPS_DIR"/*/app.conf 2>/dev/null | sed -nE 's/^APP_(LOCAL|TS)_PORT=([0-9]+)$/\2/p')
+    while (( p <= 65535 )); do
+        if [[ -z $(ss -ltnH "sport = :$p" 2>/dev/null) ]] && ! grep -qx "$p" <<<"$taken"; then echo "$p"; return 0; fi
+        p=$(( p + 1 ))
+    done
+    return 1
+}
+
+dp_db_name() { printf '%s' "${1//-/_}"; }
+
+# dp_mask <app>  - stdin -> stdout, each .env value of 6+ characters becomes ***
+dp_mask() {
+    local env; env="$(dp_app_dir "$1")/.env"
+    [[ -f $env ]] || { cat; return; }
+    awk 'NR == FNR {
+            sub(/\r$/, ""); if ($0 ~ /^[ \t]*(#|$)/) next
+            sub(/^[ \t]*export[ \t]+/, "")
+            i = index($0, "="); if (!i) next
+            v = substr($0, i + 1)
+            if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+            if (length(v) >= 6) vals[++n] = v
+            next }
+         { line = $0
+           for (k = 1; k <= n; k++) {
+               out = ""
+               while ((p = index(line, vals[k])) > 0) { out = out substr(line, 1, p - 1) "***"; line = substr(line, p + length(vals[k])) }
+               line = out line }
+           print line }' "$env" -
+}
+
+# dp_need_jq  - installs jq when missing
+dp_need_jq() {
+    command -v jq >/dev/null 2>&1 && return 0
+    run_visible "Installing jq" apt-get install -y jq
+}

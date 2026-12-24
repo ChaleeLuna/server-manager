@@ -21,3 +21,4 @@ run_tests() {
     echo "---- $(( n - bad ))/$n passed"
     (( bad == 0 ))
 }
+assert_not_contains() { [[ $1 != *"$2"* ]] || _fail "$3: [$2] found in [${1:0:300}]"; }
