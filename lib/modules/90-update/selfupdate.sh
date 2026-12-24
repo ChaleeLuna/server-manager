@@ -99,3 +99,41 @@ selfupdate_stage() {
     chmod +x "$dir/server-manager.sh"
     SU_STAGED=$dir
 }
+
+# ---- swap and go back --------------------------------------------------------------------
+# selfupdate_swap -> SU_STAGED becomes BASE_DIR, the old BASE_DIR becomes .prev (only one kept)
+selfupdate_swap() {
+    local prev; prev=$(su_prev_dir)
+    SU_ERROR=""
+    rm -rf "$prev"
+    mv "$BASE_DIR" "$prev" || { SU_ERROR="Could not move $BASE_DIR aside."; return 1; }
+    if ! mv "$SU_STAGED" "$BASE_DIR"; then
+        mv "$prev" "$BASE_DIR"
+        rm -rf "$SU_STAGED"
+        SU_ERROR="Could not put the new version in place - the old version is back."
+        return 1
+    fi
+}
+
+# selfupdate_prev_version -> VERSION of the kept previous version, or 1 if there is none
+selfupdate_prev_version() {
+    local f; f="$(su_prev_dir)/lib/core.sh"
+    [[ -f $f ]] || return 1
+    sed -n 's/^VERSION="\(.*\)"/\1/p' "$f"
+}
+
+# selfupdate_rollback -> exchanges BASE_DIR and .prev; on failure every finished move is undone
+selfupdate_rollback() {
+    local prev tmp; prev=$(su_prev_dir); tmp="$BASE_DIR.swap"
+    SU_ERROR=""
+    [[ -d $prev ]] || { SU_ERROR="No previous version is kept."; return 1; }
+    rm -rf "$tmp"
+    mv "$BASE_DIR" "$tmp" || { SU_ERROR="Could not move $BASE_DIR aside."; return 1; }
+    if ! mv "$prev" "$BASE_DIR"; then
+        mv "$tmp" "$BASE_DIR"; SU_ERROR="Could not restore the previous version - nothing changed."; return 1
+    fi
+    if ! mv "$tmp" "$prev"; then
+        mv "$BASE_DIR" "$prev"; mv "$tmp" "$BASE_DIR"
+        SU_ERROR="Could not keep the current version - nothing changed."; return 1
+    fi
+}

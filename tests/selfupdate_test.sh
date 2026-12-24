@@ -164,4 +164,46 @@ test_stage_leftover_dir() {
     assert_false "junk gone" test -e "$SU_STAGED/junk"
 }
 
+# ---- Task 3: swap folders, go back -------------------------------------------------------
+_ver() { sed -n 's/^VERSION="\(.*\)"/\1/p' "$1/lib/core.sh"; }
+_stage() { local tb; tb=$(make_release "$1"); selfupdate_stage "file://$tb" "$1"; }
+
+test_swap_ok() {
+    _stage 1.1.0
+    assert_true "swap" selfupdate_swap
+    assert_eq "1.1.0" "$(_ver "$BASE_DIR")" "new installed"
+    assert_eq "1.0.0" "$(_ver "$(su_prev_dir)")" "old kept"
+    assert_false "staging gone" test -e "$(su_new_dir)"
+    assert_eq "1.0.0" "$(selfupdate_prev_version)" "prev version"
+}
+
+test_swap_replaces_old_prev() {
+    cp -a "$BASE_DIR" "$(su_prev_dir)"; sed -i 's/^VERSION=.*/VERSION="0.9.0"/' "$(su_prev_dir)/lib/core.sh"
+    _stage 1.1.0; selfupdate_swap
+    assert_eq "1.0.0" "$(_ver "$(su_prev_dir)")" "only one previous"
+}
+
+test_swap_second_move_fails() {
+    _stage 1.1.0
+    mv() { [[ $1 == "$SU_STAGED" ]] && return 1; command mv "$@"; }
+    assert_false "swap" selfupdate_swap
+    unset -f mv
+    assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "old code back in place"
+    assert_true "error set" test -n "$SU_ERROR"
+}
+
+test_rollback() {
+    _stage 1.1.0; selfupdate_swap
+    assert_true "rollback" selfupdate_rollback
+    assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "back to old"
+    assert_eq "1.1.0" "$(_ver "$(su_prev_dir)")" "new kept as prev"
+}
+
+test_rollback_without_prev() {
+    assert_false "prev version" selfupdate_prev_version
+    assert_false "rollback" selfupdate_rollback
+    assert_contains "$SU_ERROR" "No previous version" "error"
+    assert_eq "1.0.0" "$(_ver "$BASE_DIR")" "unchanged"
+}
+
 run_tests "${1:-}"
