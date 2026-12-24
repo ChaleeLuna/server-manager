@@ -58,9 +58,9 @@ ssh_port_menu() {
     if [[ -f $SSH_PORT_PENDING ]]; then
         local old new c
         read -r old new <"$SSH_PORT_PENDING"
-        c=$(ui_menu "SSH port change" "SSH now listens on BOTH $old (old) and $new (new).
+        c=$(UI_NOTAGS=1 ui_menu "SSH port change" "SSH now listens on BOTH $old (old) and $new (new).
 Test in a NEW terminal:  ssh -p $new $ADMIN@$(hostname -I | awk '{print $1}')" \
-            finish "It works - close old port $old" \
+            finish "It works - close the old port $old" \
             cancel "It does not work - go back to port $old only") || return
         case $c in
             finish) ssh_port_finish "$old" "$new" ;;
@@ -126,7 +126,7 @@ $(cat "$TMP_FILE")"; return
 KEEP THIS SESSION OPEN. In a new terminal run:
   ssh -p $new $ADMIN@$(hostname -I | awk '{print $1}')
 
-Then come back: SSH Manager > Change SSH port > finish."
+Then come back: SSH Manager > Change SSH port > It works."
 }
 
 ssh_port_finish() { # old new
@@ -232,11 +232,11 @@ Another setting wins (e.g. a Match block). Check:
 
 ssh_root_menu() {
     local c
-    c=$(ui_menu "Root login over SSH" "Now: PermitRootLogin $(root_ssh_state)
+    c=$(UI_NOTAGS=1 ui_menu "Root login over SSH" "Now: PermitRootLogin $(root_ssh_state)
 Full root account control: User Management > Root account." \
-        no     "Block root login (recommended)" \
-        key    "Root with SSH key only" \
-        reset  "Back to the system default") || return
+        no     "Block - root cannot log in over SSH (recommended)" \
+        key    "Key only - root logs in with an SSH key, never a password" \
+        reset  "Default - go back to the system default") || return
     case $c in
         no)    root_safety_check && root_set_ssh no && ui_msg "SSH" "Root cannot log in over SSH." ;;
         key)   root_set_ssh prohibit-password && ui_msg "SSH" "Root can log in with a key only." ;;

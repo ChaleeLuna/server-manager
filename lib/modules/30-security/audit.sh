@@ -152,7 +152,7 @@ security_menu() {
         n=$(sec_issue_count)
         if (( n )); then text="$n thing(s) to improve. Pick one to see why it matters and fix it."
         else text="All good - nothing to fix right now."; fi
-        c=$(ui_menu "Security audit" "$text
+        c=$(UI_NOTAGS=1 ui_menu "Security audit" "$text
 [!!] fix now   [!] recommended   [i] info   [ok] fine" "${items[@]}") || return
         sec_detail "$c"
     done

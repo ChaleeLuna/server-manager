@@ -52,13 +52,13 @@ Install it now?" && f2b_install
     while :; do
         total=0
         for j in $(f2b_jails); do total=$(( total + $(f2b_banned "$j" | wc -l) )); done
-        c=$(ui_menu "fail2ban" "Status: $(f2b_running && echo running || echo "NOT running")   Jails: $(f2b_jails | xargs)   Banned now: $total" \
-            banned   "Banned IPs ($total) - see / unban" \
-            unban    "Unban an IP" \
-            unbanme  "Unban MY IP ($(admin_ip))" \
-            ban      "Ban an IP by hand" \
-            settings "Settings - tries, ban time" \
-            restart  "Restart fail2ban") || return
+        c=$(UI_NOTAGS=1 ui_menu "fail2ban" "Status: $(f2b_running && echo running || echo "NOT running")   Jails: $(f2b_jails | xargs)   Banned now: $total" \
+            banned   "Banned IPs ($total) - see who is banned, unban one" \
+            unban    "Unban an IP - let one address connect again" \
+            unbanme  "Unban my IP - $(admin_ip), the address you use now" \
+            ban      "Ban an IP - block one address by hand" \
+            settings "Settings - how many tries, how long a ban lasts" \
+            restart  "Restart fail2ban - stop and start the service") || return
         case $c in
             banned)   f2b_banned_page ;;
             unban)    f2b_unban ;;

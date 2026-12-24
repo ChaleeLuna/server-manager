@@ -24,14 +24,14 @@ firewall_menu() {
     local c state
     while :; do
         if ufw_active; then state="ON"; else state="OFF - everything is reachable"; fi
-        c=$(ui_menu "Firewall (UFW)" "Firewall: $state
+        c=$(UI_NOTAGS=1 ui_menu "Firewall (UFW)" "Firewall: $state
 Incoming connections are blocked unless a rule allows them." \
-            status  "Show rules" \
-            on      "Turn firewall ON (SSH allowed first)" \
-            allow   "Allow a port (e.g. web 80/443)" \
-            deny    "Close a port" \
-            delete  "Delete a rule" \
-            off     "Turn firewall OFF" \
+            status  "Show rules - what is allowed or closed now (only shows)" \
+            on      "Turn firewall ON - SSH is allowed first, so you stay in" \
+            allow   "Allow a port - open one to the internet (e.g. web 80/443)" \
+            deny    "Close a port - block it from the internet" \
+            delete  "Delete a rule - remove one allow / close rule" \
+            off     "Turn firewall OFF - every port open again (asks first)" \
             help    "Help - how the firewall works") || return
         case $c in
             status) firewall_status ;;
@@ -89,10 +89,10 @@ Turn the firewall ON?" || return
 
 firewall_port() { # allow|deny
     local action="$1" c port from=""
-    c=$(ui_menu "Firewall: $action" "Which port?" \
-        80/tcp   "HTTP - web" \
-        443/tcp  "HTTPS - secure web" \
-        custom   "Other port or range (e.g. 3000/tcp, 8000:8100/tcp)") || return
+    c=$(UI_NOTAGS=1 ui_menu "Firewall: $action" "Which port?" \
+        80/tcp   "Web (HTTP) - port 80/tcp" \
+        443/tcp  "Secure web (HTTPS) - port 443/tcp" \
+        custom   "Other port - type one or a range (3000/tcp, 8000:8100/tcp)") || return
     if [[ $c == custom ]]; then
         port=$(ui_input "Firewall: $action" "Port, optionally /tcp or /udp. Range: 8000:8100/tcp") || return
     else
@@ -143,11 +143,11 @@ blockip_menu() {
     local c n
     while :; do
         n=$(blocked_ips | wc -l)
-        c=$(ui_menu "Block IP addresses" "Blocked: $n   Firewall: $(ufw_active && echo ON || echo "OFF (blocks do nothing until it is on)")
+        c=$(UI_NOTAGS=1 ui_menu "Block IP addresses" "Blocked: $n   Firewall: $(ufw_active && echo ON || echo "OFF (blocks do nothing until it is on)")
 A blocked IP cannot connect to ANY port of this server." \
-            block   "Block an IP or network" \
-            unblock "Unblock an IP ($n blocked)" \
-            list    "List blocked IPs") || return
+            block   "Block an IP address - or a whole network (e.g. 1.2.3.0/24)" \
+            unblock "Unblock an IP - let one connect again ($n blocked)" \
+            list    "List blocked IPs - every blocked address (only shows)") || return
         case $c in
             block)    block_ip ;;
             unblock)  unblock_ip ;;

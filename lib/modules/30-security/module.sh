@@ -10,13 +10,13 @@ security_main_menu() {
     while :; do
         ui_info "Security" "Checking the server..."
         sec_scan; n=$(sec_issue_count)
-        if (( n )); then audit="Security audit - $n to improve  <- start here"; else audit="Security audit - all good"; fi
+        if (( n )); then audit="Security audit - $n thing(s) to improve, start here"; else audit="Security audit - all good, see every check"; fi
         if ufw_active; then fw="ON"; elif ufw_installed; then fw="OFF"; else fw="not installed"; fi
         if f2b_running; then f2b="running"; elif f2b_installed; then f2b="stopped"; else f2b="not installed"; fi
-        c=$(ui_menu "Security" "Firewall: $fw   fail2ban: $f2b   Security updates waiting: $(security_updates_count) (install: Updates)" \
+        c=$(UI_NOTAGS=1 ui_menu "Security" "Firewall: $fw   fail2ban: $f2b   Security updates waiting: $(security_updates_count) (install: Updates)" \
             audit    "$audit" \
-            firewall "Firewall (UFW) - allow / close ports ($fw)" \
-            blockip  "Block / unblock an IP address" \
+            firewall "Firewall - which ports are open to the internet ($fw)" \
+            blockip  "Block an IP address - or unblock one, or list them" \
             fail2ban "fail2ban - auto-ban password guessers ($f2b)" \
             help     "Help - recommended setup in 6 steps") || return
         case $c in

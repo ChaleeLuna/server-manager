@@ -7,18 +7,20 @@ source_module_files "$(dirname "${BASH_SOURCE[0]}")"
 
 ssh_menu() {
     ssh_installed || { ui_msg "SSH Manager" "OpenSSH server is not installed on this machine."; return; }
-    local c pw port
+    local c pw port pwtxt hd
     while :; do
         pw=$(ssh_effective passwordauthentication "$ADMIN")
         port=$(ssh_ports | xargs)
         [[ -f $SSH_PORT_PENDING ]] && port="$port - change waiting for test!"
-        c=$(ui_menu "SSH Manager" "Port: $port   Password login: $pw   Root login: $(root_ssh_state)
+        if [[ $pw == no ]]; then pwtxt="OFF (keys only)"; else pwtxt="ON - choose to turn it off"; fi
+        if [[ -f $SSH_HARDEN_FILE ]]; then hd=ON; else hd=OFF; fi
+        c=$(UI_NOTAGS=1 ui_menu "SSH Manager" "Port: $port   Password login: $pw   Root login: $(root_ssh_state)
 Sessions now: $(ssh_sessions | wc -l)" \
-            status   "Status - all SSH settings and protection" \
-            port     "Change SSH port (now $port)" \
-            password "Password login: $([[ $pw == no ]] && echo "OFF (keys only)" || echo "ON - turn off (keys only)")" \
-            root     "Root login over SSH: $(root_ssh_state)" \
-            harden   "Hardening - recommended settings$([[ -f $SSH_HARDEN_FILE ]] && echo " (ON)")" \
+            status   "Status - all SSH settings and protection (only shows)" \
+            port     "Change SSH port - the old port stays open until you test" \
+            password "Password login - now $pwtxt" \
+            root     "Root login - over SSH, now: $(root_ssh_state)" \
+            harden   "Hardening - recommended SSH settings, on / off (now $hd)" \
             help     "Help - SSH explained") || return
         case $c in
             status)   ssh_status_page ;;

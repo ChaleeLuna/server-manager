@@ -147,4 +147,13 @@ test_notags_users() {
     assert_notags /src/lib/shared/sshkeys.sh 'SSH keys: $u'
 }
 
+test_notags_security_ssh() {
+    assert_notags /src/lib/modules/30-security/module.sh "Security"
+    assert_notags /src/lib/modules/30-security/audit.sh "Security audit"
+    assert_notags /src/lib/modules/30-security/firewall.sh "Firewall (UFW)" 'Firewall: $action' "Block IP addresses"
+    assert_notags /src/lib/modules/30-security/fail2ban.sh "fail2ban"
+    assert_notags /src/lib/modules/40-ssh/module.sh "SSH Manager"
+    assert_notags /src/lib/modules/40-ssh/ssh.sh "SSH port change" "Root login over SSH"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
