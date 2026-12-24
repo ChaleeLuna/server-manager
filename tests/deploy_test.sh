@@ -263,4 +263,24 @@ test_quick_link_reads_url() {
     assert_contains "$(cat "$T/docker.log")" "--network server-manager-web cloudflare/cloudflared:latest tunnel --no-autoupdate --url http://app-shop:3000" "run"
 }
 
+# --- Task 4: Tailscale ------------------------------------------------------------------
+test_ts_dnsname_strips_dot() {
+    _tailscale_reply() { [[ $1 == status ]] && echo '{"Self":{"DNSName":"srv.tail1234.ts.net."}}'; return 0; }
+    assert_eq srv.tail1234.ts.net "$(dp_ts_dnsname)" "name"; assert_eq https://srv.tail1234.ts.net:8443 "$(dp_ts_url 8443)" "url"
+}
+test_ts_dnsname_not_logged_in() {
+    _tailscale_reply() { [[ $1 == status ]] && echo '{"Self":{"DNSName":""}}'; return 0; }
+    assert_false none dp_ts_dnsname
+}
+test_ts_serve_args() {
+    dp_ts_serve_on 8443 18000
+    assert_contains "$(cat "$T/tailscale.log")" "serve --bg --https=8443 http://127.0.0.1:18000" "args"
+}
+test_ts_serve_https_hint() {
+    _tailscale_reply() { echo "error: HTTPS is not enabled for your tailnet"; return 1; }
+    assert_false fails dp_ts_serve_on 8443 18000
+    assert_contains "$DP_REASON" "HTTPS is not enabled" "first line"
+    assert_contains "$DP_REASON" "turn on HTTPS Certificates" "hint"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
