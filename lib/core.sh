@@ -1,0 +1,137 @@
+# shellcheck shell=bash
+# =============================================================================
+#  lib/core.sh - shared configuration, logging, helpers and module registry
+# =============================================================================
+
+APP="Server Manager"
+VERSION="3.0"
+LOG_FILE="/var/log/server-manager.log"
+STATE_DIR="/var/lib/usermgr"
+SHOW_SYSTEM=0                      # 1 = also list system users / groups
+ADMIN="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
+TMP_FILE=""
+
+MODULE_IDS=()
+MODULE_LABELS=()
+MODULE_FUNCS=()
+
+core_init() {
+    local cmd
+    for cmd in useradd usermod userdel groupadd groupmod groupdel gpasswd chpasswd chage getent awk fold; do
+        command -v "$cmd" >/dev/null 2>&1 || { echo "Missing command: $cmd" >&2; return 1; }
+    done
+
+    mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+    touch "$LOG_FILE" && chmod 600 "$LOG_FILE"
+
+    if [[ -n "${USERMGR_UI:-}" ]]; then
+        UI="$USERMGR_UI"
+    elif command -v whiptail >/dev/null 2>&1; then
+        UI=whiptail
+    elif command -v dialog >/dev/null 2>&1; then
+        UI=dialog
+    else
+        UI=plain
+    fi
+
+    TMP_FILE="$(mktemp)"
+    trap 'rm -f "$TMP_FILE"; [[ $UI != plain ]] && clear' EXIT
+}
+
+# --- logging / command runner ------------------------------------------------
+log() { printf '%s [%s] %s\n' "$(date '+%F %T')" "$ADMIN" "$*" >>"$LOG_FILE"; }
+
+# Run a command, log it, show its error. Never pass secrets as arguments.
+run() {
+    local out
+    if out=$("$@" 2>&1); then
+        log "OK   $*"
+        return 0
+    fi
+    log "FAIL $* :: $out"
+    ui_msg "Error" "Command failed:
+$*
+
+$out"
+    return 1
+}
+
+# --- small helpers -------------------------------------------------------------
+# prints "  <message>" when stdin is empty, otherwise passes it through
+or_none() { awk -v msg="${1:-(none)}" '{print} END {if (NR == 0) print "  " msg}'; }
+
+# human_kb <kilobytes>  -> 1.5G / 512M
+human_kb() {
+    awk -v k="${1:-0}" 'BEGIN { split("K M G T", u, " "); i = 1
+        while (k >= 1024 && i < 4) { k /= 1024; i++ }
+        printf((k < 10 && i > 1) ? "%.1f%s" : "%.0f%s", k, u[i]) }'
+}
+
+# level_mark CRIT|WARN|INFO|OK  -> [!!] [!] [i] [ok]
+level_mark() {
+    case $1 in CRIT) echo "[!!]" ;; WARN) echo "[!] " ;; INFO) echo "[i] " ;; *) echo "[ok]" ;; esac
+}
+
+# bar <percent> [width]  -> [#####.....]
+bar() {
+    local p=${1%.*} w=${2:-20} n
+    (( p < 0 )) && p=0; (( p > 100 )) && p=100
+    n=$(( p * w / 100 ))
+    printf '[%s%s]' "$(printf '%*s' "$n" '' | tr ' ' '#')" "$(printf '%*s' $(( w - n )) '' | tr ' ' '.')"
+}
+
+pkg_mgr() {
+    if command -v apt-get >/dev/null; then echo apt
+    elif command -v dnf >/dev/null; then echo dnf
+    else echo none; fi
+}
+
+valid_name()   { [[ "$1" =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]]; }
+user_exists()  { getent passwd "$1" >/dev/null; }
+group_exists() { getent group  "$1" >/dev/null; }
+
+uid_min() {
+    local m; m=$(awk '/^UID_MIN/{print $2}' /etc/login.defs 2>/dev/null)
+    echo "${m:-1000}"
+}
+
+os_name() {
+    local PRETTY_NAME=""
+    # shellcheck disable=SC1091
+    [[ -r /etc/os-release ]] && . /etc/os-release
+    echo "${PRETTY_NAME:-Linux}"
+}
+
+# --- module registry -----------------------------------------------------------
+# source_module_files <dir>  - loads every *.sh of a module except module.sh
+source_module_files() {
+    local f
+    for f in "$1"/*.sh; do
+        # shellcheck disable=SC1090
+        [[ $(basename "$f") == module.sh ]] || source "$f"
+    done
+}
+
+# register_module <id> "<label>" <menu_function>
+register_module() {
+    MODULE_IDS+=("$1")
+    MODULE_LABELS+=("$2")
+    MODULE_FUNCS+=("$3")
+}
+
+# --- main menu -------------------------------------------------------------------
+# register_module "<NAME IN CAPITALS>" "<short description>" <function>
+main_menu() {
+    local c i items=()
+    for i in "${!MODULE_IDS[@]}"; do
+        items+=("${MODULE_IDS[i]}" "${MODULE_LABELS[i]}")
+    done
+    while :; do
+        c=$(ui_menu "$APP v$VERSION" "Host: $(hostname | cut -c1-24)   OS: $(os_name | cut -c1-28)   Up: $(uptime_short)
+Choose a menu.  Esc = exit." "${items[@]}") || break
+        for i in "${!MODULE_IDS[@]}"; do
+            [[ ${MODULE_IDS[i]} == "$c" ]] && "${MODULE_FUNCS[i]}"
+        done
+    done
+}
+
