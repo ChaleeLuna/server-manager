@@ -80,7 +80,7 @@ db_install() {
     DB_PORT=$(db_free_port)
     mkdir -p "$DB_DIR" "$DB_DATA"; chmod 700 "$DB_DIR"
     if [[ ! -s $DB_ENV ]]; then
-        ( umask 077; printf 'POSTGRES_PASSWORD=%s%s\n' "$(gen_password)" "$(gen_password)" >"$DB_ENV" )
+        ( umask 077; printf 'POSTGRES_PASSWORD=%s%s\n' "$(db_new_password)" "$(db_new_password | cut -c1-8)" >"$DB_ENV" )
     fi
     chmod 600 "$DB_ENV"
     db_compose_text >"$DB_COMPOSE"

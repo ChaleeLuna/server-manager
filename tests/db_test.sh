@@ -139,4 +139,66 @@ test_install_failure_reports() {
     assert_contains "$(cat "$T/tg.log")" "❌" "failure sent"
 }
 
+# --- Task 3: databases, users, connection info ------------------------------------------
+test_create_user_password_safe() {
+    tg_load() { return 0; }
+    local p; p=$(db_create_user shop shop)
+    assert_eq 24 "${#p}" "password length"
+    assert_false "not in docker args" grep -qF -- "$p" "$T/docker.log"
+    assert_true "sent on stdin" grep -qF -- "$p" "$T/sql.log"
+    assert_false "not in telegram" grep -qF -- "$p" "$T/tg.log"
+    assert_false "not in the log" grep -qF -- "$p" "$T/sm.log"
+    assert_contains "$(cat "$T/tg.log")" "Database user created: shop (database shop)" "telegram"
+    assert_eq "shop shop $p" "$(cat "$DB_CREDS")" "credentials"
+    assert_eq 600 "$(stat -c %a "$DB_CREDS")" "credentials mode"
+    assert_contains "$(cat "$T/sql.log")" "CREATE DATABASE shop OWNER shop" "new db owned by the user"
+}
+test_create_user_on_existing_db_grants() {
+    _docker_reply() { [[ $(cat "$T/last_stdin" 2>/dev/null) == *"FROM pg_database WHERE datname"* ]] && echo 1; return 0; }
+    db_create_user app shop >/dev/null
+    assert_contains "$(cat "$T/sql.log")" "GRANT ALL ON DATABASE shop TO app" "grant"
+    assert_false "no create db" grep -q "CREATE DATABASE" "$T/sql.log"
+}
+test_create_db_refuses_bad_name() {
+    db_create_db "a;drop"; assert_eq 1 $? "refused"
+    assert_false "no sql" test -s "$T/sql.log"
+}
+test_create_db_telegram() {
+    tg_load() { return 0; }
+    db_create_db shop; assert_eq 0 $? "created"
+    assert_contains "$(cat "$T/tg.log")" "✅ Database created: shop" "telegram"
+}
+test_create_db_failure_telegram() {
+    tg_load() { return 0; }; DOCKER_RC=1
+    db_create_db shop; assert_eq 1 $? "failed"
+    assert_contains "$(cat "$T/tg.log")" "❌ Create database FAILED: shop" "telegram"
+}
+test_conn_text_has_both_ways() {
+    mkdir -p "$DB_DIR"; echo "shop shop pw123" >"$DB_CREDS"; db_load; DB_PORT=5433
+    local t; t=$(db_conn_text shop)
+    assert_contains "$t" "postgresql://shop:pw123@server-manager-postgres:5432/shop" "docker url"
+    assert_contains "$t" "postgresql://shop:pw123@127.0.0.1:5433/shop" "host url"
+    assert_contains "$t" "external: true" "compose lines"
+}
+test_set_password_updates_credentials() {
+    mkdir -p "$DB_DIR"; echo "shop shop old" >"$DB_CREDS"
+    local p; p=$(db_set_password shop)
+    assert_eq "shop shop $p" "$(cat "$DB_CREDS")" "updated"
+    assert_contains "$(cat "$T/sql.log")" "ALTER ROLE shop" "alter"
+}
+test_drop_user_removes_credentials() {
+    mkdir -p "$DB_DIR"; printf 'shop shop pw\nother x pw2\n' >"$DB_CREDS"
+    db_drop_user shop
+    assert_eq "other x pw2" "$(cat "$DB_CREDS")" "only shop removed"
+    assert_contains "$(cat "$T/sql.log")" "DROP ROLE shop" "dropped"
+}
+
+test_password_is_url_safe() {
+    local i p
+    for i in 1 2 3 4 5 6 7 8; do
+        p=$(db_new_password)
+        [[ $p =~ ^[A-Za-z0-9]{24}$ ]] || _fail "not URL-safe: $p"
+    done
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
