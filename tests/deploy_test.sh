@@ -385,4 +385,100 @@ test_health_fails_on_500() {
     assert_false fails dp_health_wait /rel; assert_contains "$DP_REASON" "no answer on port 18000/" "reason"
 }
 
+# --- Task 7: deploy, rollback, lock, Telegram -------------------------------------------
+# _deployable <app>  - private app on port 3000/18000 with a checkout at sha abcdef1234567
+_deployable() {
+    _mkapp "$1" private "" 3000; printf 'APP_LOCAL_PORT=18000\nAPP_TS_PORT=8443\n' >>"$DP_APPS_DIR/$1/app.conf"
+    mkdir -p "$DP_RUNNER_DIR/$1/_work/$1/$1"; echo code >"$DP_RUNNER_DIR/$1/_work/$1/$1/app.js"
+    _git_reply() { case "$*" in *"rev-parse HEAD"*) echo abcdef1234567;; *"branch -r --contains"*) echo '  origin/main';; esac; return 0; }
+    _docker_reply() { case "$*" in *"version --short"*) echo 2.29.1;; *"config --services"*) echo web;;
+        *"config --format json"*) echo '{"services":{"web":{}}}';; esac; return 0; }
+    HEALTH=ok
+    dp_health_wait() { [[ $HEALTH == ok ]] || { DP_REASON="service web exited (code 1)"; DP_BAD_SERVICE=web; return 1; }; }
+    dp_ts_serve_on() { :; }
+}
+_prev_release() { mkdir -p "$DP_SRV/shop/releases/20260101-000000-1111111"; APP_NAME=shop dp_set_current "$DP_SRV/shop/releases/20260101-000000-1111111"; }
+test_deploy_ok_first_time() {
+    _deployable shop
+    assert_true ok dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "Deploy OK: shop abcdef1 (main) - https://" "telegram"
+    assert_true cur test -L "$DP_SRV/shop/current"
+    assert_contains "$(cat "$DP_HISTORY")" $'shop\tabcdef1\tOK' "history"
+    assert_contains "$(cat "$STATE_DIR/deploy-shop.log")" "==> " "progress saved"
+}
+test_deploy_fail_rolls_back() {
+    _deployable shop; _prev_release
+    dp_health_wait() { if [[ $1 == *1111111 ]]; then return 0; fi; DP_REASON="service web exited (code 1)"; DP_BAD_SERVICE=web; return 1; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "Deploy FAILED: shop abcdef1 - service web exited (code 1) - rolled back to 1111111" "telegram"
+    assert_contains "$(readlink "$DP_SRV/shop/current")" 1111111 "current unchanged"
+    assert_contains "$(cat "$DP_HISTORY")" $'abcdef1\tROLLED-BACK' "history"
+}
+test_deploy_rollback_also_fails() {
+    _deployable shop; _prev_release; HEALTH=fail
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "rollback to 1111111 also FAILED" "telegram"
+}
+test_deploy_first_fail_downs() {
+    _deployable shop; HEALTH=fail
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "Deploy FAILED: shop abcdef1 - service web exited (code 1) (first deploy, nothing to roll back to)" "telegram"
+    assert_contains "$(cat "$T/docker.log")" " down" "compose down"
+}
+test_deploy_build_fail_keeps_old() {
+    _deployable shop; _prev_release
+    dp_build() { return 1; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "Deploy FAILED: shop abcdef1 - build failed - still running 1111111" "telegram"
+    assert_not_contains "$(cat "$T/docker.log")" " up -d" "nothing started"
+    assert_contains "$(readlink "$DP_SRV/shop/current")" 1111111 "current unchanged"
+}
+test_deploy_refuses_other_branch() {
+    _deployable shop; _git_reply() { case "$*" in *rev-parse*) echo abcdef1234567;; *branch*) echo '  origin/feature';; esac; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "this commit is not on main - not deployed" "reason"
+    assert_not_contains "$(cat "$T/docker.log")" " build" "no build"
+}
+test_deploy_no_checkout() {
+    _deployable shop; rm -rf "$DP_RUNNER_DIR/shop/_work"
+    assert_false fails dp_deploy shop; assert_contains "$(cat "$T/tg.log")" "no checkout yet - push to main or run the workflow" "reason"
+}
+test_deploy_compose_check_refusal() {
+    _deployable shop
+    _docker_reply() { case "$*" in *"version --short"*) echo 2.29.1;; *"config --services"*) echo web;;
+        *"config --format json"*) echo '{"services":{"web":{"network_mode":"host"}}}';; esac; return 0; }
+    assert_false fails dp_deploy shop; assert_contains "$(cat "$T/tg.log")" "network_mode: host" "reason"
+}
+test_deploy_rejects_bad_name() {
+    local n; for n in ../x "a b" Shop "" nosuchapp; do assert_false "name $n" dp_deploy "$n"; done
+    assert_eq 0 "$(wc -l <"$T/docker.log")" "no docker call"
+}
+test_deploy_masks_secrets() {
+    _deployable shop; echo 'API_KEY=supersecret99' >"$DP_APPS_DIR/shop/.env"; HEALTH=fail
+    dp_service_logs() { echo "boom key=supersecret99"; }
+    local out; out=$(dp_deploy shop 2>&1)
+    assert_not_contains "$out$(cat "$T/tg.log" "$STATE_DIR/deploy-shop.log")" supersecret99 "masked everywhere"
+    assert_contains "$(cat "$T/tg.log")" "key=***" "masked line kept"
+}
+test_deploy_online_failure_is_reported() {
+    _deployable shop; dp_online() { DP_REASON="tailscale serve failed: x"; return 1; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "but going online FAILED: tailscale serve failed: x" "telegram"
+}
+test_deploy_lock_waits() {
+    _deployable shop
+    ( flock 9; sleep 2 ) 9>"$STATE_DIR/deploy-shop.lock" &
+    sleep 0.3; local t0=$SECONDS; dp_deploy shop >/dev/null; assert_true waited test $(( SECONDS - t0 )) -ge 1
+    wait
+}
+test_rollback_menu_action() {
+    _deployable shop; mkdir -p "$DP_SRV/shop/releases/20260101-000000-1111111" "$DP_SRV/shop/releases/20260102-000000-2222222"
+    APP_NAME=shop dp_set_current "$DP_SRV/shop/releases/20260102-000000-2222222"
+    assert_true ok dp_rollback shop 20260101-000000-1111111
+    assert_contains "$(readlink "$DP_SRV/shop/current")" 1111111 "moved"
+    assert_contains "$(cat "$T/tg.log")" "Rollback OK: shop to 1111111" "telegram"
+    assert_false badrel dp_rollback shop ../../etc
+}
+test_cli_flag_wired() { assert_contains "$(cat /src/server-manager.sh)" 'dp_deploy_cli "${2:-}"' "flag"; }
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
