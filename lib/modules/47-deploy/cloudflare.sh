@@ -32,12 +32,15 @@ dp_cf_save() {
 
 dp_cf_ready() { [[ -z ${CF_TOKEN:-} ]] && dp_cf_load; [[ -n ${CF_TOKEN:-} && -n ${CF_TUNNEL_ID:-} ]]; }
 
-# dp_cf_api METHOD PATH [json]  - prints the reply; 0 only when "success": true.
-# The token goes in a header read from a pipe, never on the command line.
+# dp_cf_api METHOD PATH [json]  - reply in DP_CF_REPLY (call it directly, not in $(...),
+# so DP_CF_ERROR reaches the caller); 0 only when "success": true. The token goes in a
+# header read from a pipe, never on the command line. POST is not retried: a create that
+# timed out may have worked.
 dp_cf_api() {
-    local m=$1 path=$2 body="${3:-}" out try
-    DP_CF_ERROR=""
-    for try in 1 2; do
+    local m=$1 path=$2 body="${3:-}" out try tries=2
+    DP_CF_ERROR="" DP_CF_REPLY=""
+    [[ $m == POST ]] && tries=1
+    for (( try = 1; try <= tries; try++ )); do
         if [[ -n $body ]]; then
             out=$(printf '%s' "$body" | curl -sS -m 30 -X "$m" \
                 --header @<(printf 'Authorization: Bearer %s\n' "$CF_TOKEN") \
@@ -49,7 +52,7 @@ dp_cf_api() {
         fi && break
         out=""
     done
-    printf '%s' "$out"
+    DP_CF_REPLY=$out
     if [[ -z $out ]]; then DP_CF_ERROR="no answer from Cloudflare"; return 1; fi
     if [[ $(jq -r '.success' <<<"$out" 2>/dev/null) == true ]]; then return 0; fi
     DP_CF_ERROR=$(jq -r '.errors[0].message // "Cloudflare refused the request"' <<<"$out" 2>/dev/null)
@@ -57,20 +60,26 @@ dp_cf_api() {
     return 1
 }
 
-# dp_cf_zones  - "<id> <name>" per domain the token can see
+# dp_cf_zones  - DP_CF_ZONES = "<id> <name>" per domain the token can see (also printed)
 dp_cf_zones() {
-    local r; r=$(dp_cf_api GET "/zones?per_page=50") || return 1
-    jq -r '.result[] | "\(.id) \(.name)"' <<<"$r"
+    DP_CF_ZONES=""
+    dp_cf_api GET "/zones?per_page=50" || return 1
+    DP_CF_ZONES=$(jq -r '.result[] | "\(.id) \(.name)"' <<<"$DP_CF_REPLY")
+    printf '%s\n' "$DP_CF_ZONES"
 }
 
-# dp_cf_zone_for <host>  - id of the longest zone the host is in
+# dp_cf_zone_for <host>  - DP_CF_ZONE (also printed) = id of the longest zone the host is in;
+# 1 = no such zone, 2 = Cloudflare error (DP_CF_ERROR)
 dp_cf_zone_for() {
     local h=$1 id name best="" bestlen=0
+    DP_CF_ZONE=""
+    dp_cf_zones >/dev/null || return 2
     while read -r id name; do
         [[ -n $name ]] || continue
         if [[ $h == "$name" || $h == *".$name" ]] && (( ${#name} > bestlen )); then best=$id bestlen=${#name}; fi
-    done < <(dp_cf_zones)
+    done <<<"$DP_CF_ZONES"
     [[ -n $best ]] || return 1
+    DP_CF_ZONE=$best
     echo "$best"
 }
 
@@ -104,19 +113,19 @@ dp_cf_connect() {
     dp_need_jq || { DP_CF_ERROR="jq could not be installed"; return 1; }
     [[ $tok =~ ^[A-Za-z0-9_-]+$ ]] || { DP_CF_ERROR="that does not look like a Cloudflare API token"; return 1; }
     CF_TOKEN=$tok CF_ACCOUNT="" CF_TUNNEL_ID="" CF_TUNNEL_NAME=""
-    dp_cf_api GET /user/tokens/verify >/dev/null || _dp_cf_fail || return 1
-    r=$(dp_cf_api GET "/zones?per_page=50") || _dp_cf_fail || return 1
+    dp_cf_api GET /user/tokens/verify || { _dp_cf_fail; return 1; }
+    dp_cf_api GET "/zones?per_page=50" || { _dp_cf_fail; return 1; }; r=$DP_CF_REPLY
     CF_ACCOUNT=$(jq -r '.result[0].account.id // empty' <<<"$r")
     if [[ -z $CF_ACCOUNT ]]; then DP_CF_ERROR="the token sees no domain - add your domain to Cloudflare and give the token Zone access"; _dp_cf_fail; return 1; fi
     name="server-manager-$(hostname)"
-    r=$(dp_cf_api GET "/accounts/$CF_ACCOUNT/cfd_tunnel?name=$name&is_deleted=false") || _dp_cf_fail || return 1
+    dp_cf_api GET "/accounts/$CF_ACCOUNT/cfd_tunnel?name=$name&is_deleted=false" || { _dp_cf_fail; return 1; }; r=$DP_CF_REPLY
     tid=$(jq -r '.result[0].id // empty' <<<"$r")
     if [[ -z $tid ]]; then
-        r=$(dp_cf_api POST "/accounts/$CF_ACCOUNT/cfd_tunnel" "{\"name\":\"$name\",\"config_src\":\"cloudflare\"}") || _dp_cf_fail || return 1
+        dp_cf_api POST "/accounts/$CF_ACCOUNT/cfd_tunnel" "{\"name\":\"$name\",\"config_src\":\"cloudflare\"}" || { _dp_cf_fail; return 1; }; r=$DP_CF_REPLY
         tid=$(jq -r '.result.id // empty' <<<"$r")
     fi
     [[ $tid =~ ^[A-Za-z0-9-]+$ ]] || { DP_CF_ERROR="Cloudflare did not return a tunnel id"; _dp_cf_fail; return 1; }
-    r=$(dp_cf_api GET "/accounts/$CF_ACCOUNT/cfd_tunnel/$tid/token") || _dp_cf_fail || return 1
+    dp_cf_api GET "/accounts/$CF_ACCOUNT/cfd_tunnel/$tid/token" || { _dp_cf_fail; return 1; }; r=$DP_CF_REPLY
     run=$(jq -r '.result // empty' <<<"$r")
     [[ -n $run ]] || { DP_CF_ERROR="Cloudflare did not return the tunnel token"; _dp_cf_fail; return 1; }
     CF_TUNNEL_ID=$tid CF_TUNNEL_NAME=$name
@@ -144,38 +153,49 @@ dp_cf_ingress_json() {
 
 dp_cf_apply_ingress() {
     dp_cf_ready || return 0
-    dp_cf_api PUT "/accounts/$CF_ACCOUNT/cfd_tunnel/$CF_TUNNEL_ID/configurations" "$(dp_cf_ingress_json)" >/dev/null
+    dp_cf_api PUT "/accounts/$CF_ACCOUNT/cfd_tunnel/$CF_TUNNEL_ID/configurations" "$(dp_cf_ingress_json)"
 }
 
-# _dp_cf_record <host>  - prints "<zone> <record id> <content>" ("<zone>" alone when none)
+# _dp_cf_record <host>  - DP_CF_REC_ZONE, DP_CF_REC_ID, DP_CF_REC_CONTENT, DP_CF_REC_COMMENT
+# (id empty = no record); 1 + DP_CF_ERROR on error (the Cloudflare reason is kept)
 _dp_cf_record() {
-    local z r
-    z=$(dp_cf_zone_for "$1") || { DP_CF_ERROR="$1 is not in a domain this Cloudflare token can see"; return 1; }
-    r=$(dp_cf_api GET "/zones/$z/dns_records?name=$1") || return 1
-    printf '%s %s\n' "$z" "$(jq -r '.result[0] | select(.) | "\(.id) \(.content)"' <<<"$r")"
+    local rc
+    DP_CF_REC_ZONE="" DP_CF_REC_ID="" DP_CF_REC_CONTENT="" DP_CF_REC_COMMENT=""
+    dp_cf_zone_for "$1" >/dev/null; rc=$?
+    if (( rc == 1 )); then DP_CF_ERROR="$1 is not in a domain this Cloudflare token can see"; return 1; fi
+    (( rc == 0 )) || return 1
+    DP_CF_REC_ZONE=$DP_CF_ZONE
+    dp_cf_api GET "/zones/$DP_CF_REC_ZONE/dns_records?name=$1" || return 1
+    IFS=$'\t' read -r DP_CF_REC_ID DP_CF_REC_CONTENT DP_CF_REC_COMMENT < <(jq -r \
+        '.result[0] | select(.) | [.id, .content, (.comment // "")] | @tsv' <<<"$DP_CF_REPLY")
+    return 0
 }
 
 # dp_cf_dns_add <host>  - proxied CNAME to this tunnel; never changes someone else's record
 dp_cf_dns_add() {
-    local h=$1 z id content target="$CF_TUNNEL_ID.cfargotunnel.com" rec
-    rec=$(_dp_cf_record "$h") || return 1
-    read -r z id content <<<"$rec"
-    if [[ -n $id ]]; then
-        [[ $content == "$target" ]] && return 0
+    local h=$1 err target="$CF_TUNNEL_ID.cfargotunnel.com"
+    _dp_cf_record "$h" || return 1
+    if [[ -n $DP_CF_REC_ID ]]; then
+        [[ $DP_CF_REC_CONTENT == "$target" ]] && return 0
         DP_CF_ERROR="a DNS record for $h already exists and points elsewhere - not changed"; return 1
     fi
-    dp_cf_api POST "/zones/$z/dns_records" \
-        "{\"type\":\"CNAME\",\"name\":\"$h\",\"content\":\"$target\",\"proxied\":true,\"comment\":\"server-manager\"}" >/dev/null || return 1
+    if ! dp_cf_api POST "/zones/$DP_CF_REC_ZONE/dns_records" \
+        "{\"type\":\"CNAME\",\"name\":\"$h\",\"content\":\"$target\",\"proxied\":true,\"comment\":\"server-manager\"}"; then
+        err=$DP_CF_ERROR                      # a create that timed out may still have worked
+        if ! _dp_cf_record "$h" || [[ $DP_CF_REC_CONTENT != "$target" ]]; then
+            DP_CF_ERROR=$err; return 1
+        fi
+    fi
     log "deploy: DNS $h -> tunnel"
 }
 
-# dp_cf_dns_del <host>  - only when the record points at this tunnel
+# dp_cf_dns_del <host>  - only this tool's record (its comment) pointing at this tunnel
 dp_cf_dns_del() {
-    local h=$1 z id content rec
-    rec=$(_dp_cf_record "$h") || return 1
-    read -r z id content <<<"$rec"
-    [[ -n $id && $content == "$CF_TUNNEL_ID.cfargotunnel.com" ]] || return 0
-    dp_cf_api DELETE "/zones/$z/dns_records/$id" >/dev/null || return 1
+    local h=$1
+    _dp_cf_record "$h" || return 1
+    [[ -n $DP_CF_REC_ID && $DP_CF_REC_CONTENT == "$CF_TUNNEL_ID.cfargotunnel.com" \
+        && $DP_CF_REC_COMMENT == server-manager ]] || return 0
+    dp_cf_api DELETE "/zones/$DP_CF_REC_ZONE/dns_records/$DP_CF_REC_ID" || return 1
     log "deploy: DNS $h removed"
 }
 
@@ -196,17 +216,28 @@ dp_quick_start() {
 }
 dp_quick_stop() { docker rm -f "server-manager-quick-$1" >/dev/null 2>&1; return 0; }
 
-# dp_cf_disconnect yes|no  - removes this tool's DNS records and cloudflared;
-# "yes" also deletes the tunnel in Cloudflare
+# dp_quick_list  - apps that have a quick test link running, one per line
+dp_quick_list() {
+    docker ps --filter name=server-manager-quick- --format '{{.Names}}' 2>/dev/null |
+        sed -n 's/^server-manager-quick-//p' | sort
+}
+
+# dp_cf_disconnect yes|no  - removes this tool's DNS records and cloudflared; "yes" also
+# deletes the tunnel in Cloudflare. 1 + DP_CF_ERROR when that delete failed (the local
+# settings are removed anyway)
 dp_cf_disconnect() {
-    local a
+    local a rc=0 err=""
     dp_cf_ready || return 0
     for a in $(dp_list_apps); do
         ( dp_app_load "$a" && [[ $APP_MODE == public && -n $APP_HOST ]] && dp_cf_dns_del "$APP_HOST" )
     done
     [[ -f $DP_CFD_DIR/compose.yml ]] && dp_cfd_compose down >/dev/null 2>&1
-    [[ $1 == yes ]] && dp_cf_api DELETE "/accounts/$CF_ACCOUNT/cfd_tunnel/$CF_TUNNEL_ID" >/dev/null
+    if [[ $1 == yes ]] && ! dp_cf_api DELETE "/accounts/$CF_ACCOUNT/cfd_tunnel/$CF_TUNNEL_ID"; then
+        rc=1 err="could not delete tunnel $CF_TUNNEL_NAME in Cloudflare ($DP_CF_ERROR) - delete it in the Cloudflare dashboard"
+    fi
     rm -rf -- "${DP_CFD_DIR:?}"; rm -f -- "$DP_CF_CONF"
     CF_TOKEN="" CF_ACCOUNT="" CF_TUNNEL_ID="" CF_TUNNEL_NAME=""
     log "deploy: Cloudflare disconnected"
+    DP_CF_ERROR=$err
+    return $rc
 }

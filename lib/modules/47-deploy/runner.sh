@@ -48,6 +48,7 @@ dp_runner_install() {
     dir="$DP_RUNNER_DIR/$app"
     [[ $tok =~ ^[A-Za-z0-9]+$ ]] || { DP_REASON="that does not look like a runner registration token"; return 1; }
     dp_need_jq || { DP_REASON="jq could not be installed"; return 1; }
+    dp_need_git || { DP_REASON="git could not be installed"; return 1; }
     arch=$(dp_runner_arch) || { DP_REASON="this CPU ($(uname -m)) has no GitHub runner"; return 1; }
     v=$(dp_runner_latest) || { DP_REASON="could not find the latest runner version on GitHub"; return 1; }
     dp_runner_user_ensure || { DP_REASON="could not create user $DP_RUNNER_USER"; return 1; }

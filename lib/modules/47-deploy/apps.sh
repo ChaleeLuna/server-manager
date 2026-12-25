@@ -24,7 +24,9 @@ _dp_new_name() {
 _dp_host_free() {
     local h=$1 a
     dp_valid_host "$h" || { ui_msg "Hostname" "Use a full name in small letters, e.g. shop.example.com"; return 1; }
-    dp_cf_zone_for "$h" >/dev/null || { ui_msg "Hostname" "$h is not in a domain your Cloudflare token can see."; return 1; }
+    local rc; dp_cf_zone_for "$h" >/dev/null; rc=$?
+    (( rc == 1 )) && { ui_msg "Hostname" "$h is not in a domain your Cloudflare token can see."; return 1; }
+    (( rc == 0 )) || { ui_msg "Hostname" "Could not ask Cloudflare: $DP_CF_ERROR"; return 1; }
     for a in $(dp_list_apps); do
         [[ $a == "$APP_NAME" ]] && continue
         if [[ $(sed -n 's/^APP_HOST=//p' "$(dp_app_dir "$a")/app.conf") == "$h" ]]; then

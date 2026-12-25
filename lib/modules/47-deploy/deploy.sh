@@ -14,12 +14,16 @@ dp_history() {
         "$(printf '%s' "$3" | head -n1 | dp_mask "$APP_NAME")" >>"$DP_HISTORY"
 }
 
-# _dp_locked <app> <function> <args...>  - runs it under the app's deploy lock (waits up to 15 min)
+# _dp_lock_wait  - seconds to wait for the lock: longer than one whole deploy that ends in a
+# rollback (build + start twice) can take
+_dp_lock_wait() { echo $(( 2 * DP_BUILD_TIMEOUT + 2 * DP_WAIT + 300 )); }
+
+# _dp_locked <app> <function> <args...>  - runs it under the app's deploy lock
 _dp_locked() {
     local app=$1; shift
     mkdir -p "$STATE_DIR"
     (
-        if ! flock -w 900 9; then
+        if ! flock -w "$(_dp_lock_wait)" 9; then
             echo "another deploy of $app is still running"
             dp_notify fail "Deploy FAILED: $app - - another deploy of $app is still running"
             exit 1
@@ -50,8 +54,11 @@ _dp_deploy_run() {
     echo "==> Deploy $APP_NAME ($APP_REPO, branch $APP_BRANCH)"
     dp_compose_version_ok || { _dp_early_fail - "$DP_REASON"; return 1; }
     ws=$(dp_workspace)
-    if [[ ! -d $ws ]] || ! sha=$(dp_git "$ws" rev-parse HEAD 2>/dev/null) || [[ -z $sha ]]; then
+    if [[ ! -d $ws ]]; then
         _dp_early_fail - "no checkout yet - push to $APP_BRANCH or run the workflow"; return 1
+    fi
+    if ! sha=$(dp_git "$ws" rev-parse HEAD 2>/dev/null) || [[ -z $sha ]]; then   # checkout without git = a plain download
+        _dp_early_fail - "the checkout has no git history - is git installed on this server? Reinstall the runner to install it"; return 1
     fi
     sha7=${sha:0:7}
     dp_on_branch "$ws" || { _dp_early_fail "$sha7" "this commit is not on $APP_BRANCH - not deployed"; return 1; }

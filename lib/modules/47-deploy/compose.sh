@@ -5,20 +5,22 @@
 # =============================================================================
 
 # dp_override_text <service...>  - compose.server.yml for the loaded app; the
-# arguments are all services of the repo's compose file
+# arguments are all services of the repo's compose file. Services named in DP_NONET
+# (space-separated) use network_mode, so they get no networks (compose refuses both)
 dp_override_text() {
-    local s nets=() n
+    local s nets=() n nonet
     [[ $APP_MODE == public ]] && nets+=("$DP_WEB_NET")
     [[ -n $APP_DB ]] && nets+=("$DB_NET")
     echo "# written by server-manager on every deploy - do not edit"
     echo "services:"
     for s in "$@"; do
-        [[ $s == "$APP_SERVICE" || -n $APP_DB ]] || continue
+        nonet=""; [[ " ${DP_NONET:-} " == *" $s "* ]] && nonet=1
+        [[ $s == "$APP_SERVICE" || ( -n $APP_DB && -z $nonet ) ]] || continue
         echo "  $s:"
         if [[ $s == "$APP_SERVICE" ]]; then
             echo "    ports: !override [\"127.0.0.1:$APP_LOCAL_PORT:$APP_PORT\"]"
         fi
-        if [[ ($s == "$APP_SERVICE" && $APP_MODE == public) || -n $APP_DB ]]; then
+        if [[ -z $nonet ]] && [[ ($s == "$APP_SERVICE" && $APP_MODE == public) || -n $APP_DB ]]; then
             echo "    networks:"
             echo "      default: {}"
             if [[ $s == "$APP_SERVICE" && $APP_MODE == public ]]; then

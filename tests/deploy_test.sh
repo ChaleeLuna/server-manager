@@ -46,7 +46,7 @@ setup_env() {
     ui_yesno() { printf 'YESNO %s\n%s\n' "$1" "$2" >>"$T/ui.log"; [[ $(_answer) == yes ]]; }
     ui_input() { printf 'INPUT %s\n%s\n' "$1" "$2" >>"$T/ui.log"; local a; a=$(_answer); [[ $a == "<cancel>" ]] && return 1; [[ -z $a ]] && a=${3:-}; printf '%s' "$a"; }
     ui_password() { ui_input "$@"; }
-    ui_menu()  { printf 'MENU %s\n' "$1" >>"$T/ui.log"; local a; a=$(_answer); [[ -n $a ]] || return 1; printf '%s' "$a"; }
+    ui_menu()  { printf 'MENU %s\n%s\n' "$1" "$2" >>"$T/ui.log"; local a; a=$(_answer); [[ -n $a ]] || return 1; printf '%s' "$a"; }
     run_visible() { shift; "$@"; }
     clear() { :; }
 }
@@ -231,10 +231,10 @@ test_cf_ingress_lists_public_apps_only() {
     assert_eq "http://app-a:3000" "$(jq -r '.config.ingress[0].service' <<<"$j")" "service"
     assert_eq "http_status:404" "$(jq -r '.config.ingress[-1].service' <<<"$j")" "catch-all"
 }
-_dns_reply() { # content of the existing record ('' = none)
-    DNS_CONTENT=$1
+_dns_reply() { # content of the existing record ('' = none) [comment]
+    DNS_CONTENT=$1 DNS_COMMENT=${2-server-manager}
     _curl_reply() { case "$*" in *"/zones?"*) echo '{"success":true,"result":[{"id":"z1","name":"example.com"}]}';;
-        *"dns_records?name"*) if [[ -n $DNS_CONTENT ]]; then echo "{\"success\":true,\"result\":[{\"id\":\"r1\",\"content\":\"$DNS_CONTENT\"}]}"; else echo '{"success":true,"result":[]}'; fi;;
+        *"dns_records?name"*) if [[ -n $DNS_CONTENT ]]; then echo "{\"success\":true,\"result\":[{\"id\":\"r1\",\"content\":\"$DNS_CONTENT\",\"comment\":\"$DNS_COMMENT\"}]}"; else echo '{"success":true,"result":[]}'; fi;;
         *) echo '{"success":true,"result":{}}';; esac; }
 }
 test_dns_refuses_foreign_record() {
@@ -329,19 +329,6 @@ test_on_branch() {
     _git_reply() { [[ $* == *"branch -r --contains HEAD"* ]] && printf '  origin/feature\n  origin/main-old\n'; return 0; }
     assert_false off dp_on_branch /ws
 }
-test_release_copies_without_git_and_env_600() {
-    _app private; local ws; ws=$(dp_workspace); mkdir -p "$ws/.git" "$ws/src"; echo hi >"$ws/src/a"; mkdir -p "$DP_APPS_DIR/shop"; echo K=v >"$DP_APPS_DIR/shop/.env"
-    local rel; rel=$(dp_release_new "$ws" abcdef1234)
-    assert_true copied test -f "$rel/src/a"; assert_false nogit test -e "$rel/.git"
-    assert_eq 600 "$(stat -c %a "$rel/.env")" "env mode"; assert_eq K=v "$(cat "$rel/.env")" "env copied"
-    assert_contains "$rel" "-abcdef1" "sha7 in name"
-    assert_contains "$(cat "$DP_APPS_DIR/shop/compose.server.yml")" '127.0.0.1:18000:3000' "override names the service even when config lists nothing"
-}
-test_release_without_env_gets_empty_one() {
-    _app private; local ws; ws=$(dp_workspace); mkdir -p "$ws"; echo x >"$ws/f"
-    local rel; rel=$(dp_release_new "$ws" abcdef1234)
-    assert_true empty test -f "$rel/.env"; assert_eq 600 "$(stat -c %a "$rel/.env")" "mode"
-}
 test_trim_keeps_current_and_previous() {
     _app private; local d=$DP_SRV/shop/releases i; for i in 1 2 3 4 5 6 7 8; do mkdir -p "$d/2026010$i-000000-aaaaaa$i"; done
     dp_set_current "$d/20260101-000000-aaaaaa1"; dp_trim_releases 20260102-000000-aaaaaa2
@@ -394,7 +381,8 @@ test_health_fails_on_500() {
 _deployable() {
     _mkapp "$1" private "" 3000; printf 'APP_LOCAL_PORT=18000\nAPP_TS_PORT=8443\n' >>"$DP_APPS_DIR/$1/app.conf"
     mkdir -p "$DP_RUNNER_DIR/$1/_work/$1/$1"; echo code >"$DP_RUNNER_DIR/$1/_work/$1/$1/app.js"
-    _git_reply() { case "$*" in *"rev-parse HEAD"*) echo abcdef1234567;; *"branch -r --contains"*) echo '  origin/main';; esac; return 0; }
+    DEPLOY_WS=$DP_RUNNER_DIR/$1/_work/$1/$1
+    _git_reply() { case "$*" in *"rev-parse HEAD"*) echo abcdef1234567;; *"archive --format=tar"*) command tar -C "$DEPLOY_WS" -cf - .;; *"branch -r --contains"*) echo '  origin/main';; esac; return 0; }
     _docker_reply() { case "$*" in *"version --short"*) echo 2.29.1;; *"config --services"*) echo web;;
         *"config --format json"*) echo '{"services":{"web":{}}}';; esac; return 0; }
     HEALTH=ok
@@ -668,21 +656,170 @@ test_mask_handles_inline_comment_and_spaces() {
     mkdir -p "$DP_APPS_DIR/shop"; printf 'API_KEY=abcdef123 # prod\nOTHER = zyxwvu987  \nQ="quoted # kept"\n' >"$DP_APPS_DIR/shop/.env"
     assert_eq "k=*** o=*** q=***" "$(echo 'k=abcdef123 o=zyxwvu987 q=quoted # kept' | dp_mask shop)" "masked"
 }
-test_release_dir_not_writable_by_workspace_mode() {
-    _app private; local ws; ws=$(dp_workspace); mkdir -p "$ws"; echo x >"$ws/f"; chmod 777 "$ws"
-    local rel; rel=$(dp_release_new "$ws" abcdef1234)
-    assert_eq 755 "$(stat -c %a "$rel")" "release dir mode"
-}
-test_release_env_replaces_planted_symlink() {
-    _app private; local ws; ws=$(dp_workspace); mkdir -p "$ws"; echo x >"$ws/f"; echo SECRET=v >"$DP_APPS_DIR/shop/.env" 2>/dev/null || { mkdir -p "$DP_APPS_DIR/shop"; echo SECRET=v >"$DP_APPS_DIR/shop/.env"; }
-    ln -s "$T/victim" "$ws/.env"; echo keep >"$T/victim"
-    local rel; rel=$(dp_release_new "$ws" abcdef1234)
-    assert_false notlink test -L "$rel/.env"; assert_eq keep "$(cat "$T/victim")" "target untouched"; assert_eq SECRET=v "$(cat "$rel/.env")" "env"
-}
 test_release_refuses_symlinked_workspace() {
     _app private; mkdir -p "$T/elsewhere" "$DP_RUNNER_DIR/shop/_work/shop"; echo secret >"$T/elsewhere/x"
     ln -s "$T/elsewhere" "$DP_RUNNER_DIR/shop/_work/shop/shop"
     assert_false refused dp_release_new "$(dp_workspace)" abcdef1234
+}
+
+
+# --- minor fixes ------------------------------------------------------------------------
+# _gitws <file=content...>  - real git repo at the app's checkout, one commit; git stub runs real git
+_gitws() {
+    local ws kv; ws=$(dp_workspace); mkdir -p "$ws"
+    _git_reply() { command git "$@"; }
+    command git -C "$ws" init -q -b main
+    for kv in "$@"; do mkdir -p "$(dirname "$ws/${kv%%=*}")"; printf '%s\n' "${kv#*=}" >"$ws/${kv%%=*}"; done
+    command git -C "$ws" add -A && command git -C "$ws" -c user.email=t@t -c user.name=t commit -qm one
+    GITSHA=$(command git -C "$ws" rev-parse HEAD)
+}
+test_release_copies_commit_without_git_and_env_600() {
+    _app private; _gitws src/a=hi; mkdir -p "$DP_APPS_DIR/shop"; echo K=v >"$DP_APPS_DIR/shop/.env"
+    local rel; rel=$(dp_release_new "$(dp_workspace)" "$GITSHA")
+    assert_eq hi "$(cat "$rel/src/a")" "copied"; assert_false nogit test -e "$rel/.git"
+    assert_eq 600 "$(stat -c %a "$rel/.env")" "env mode"; assert_eq K=v "$(cat "$rel/.env")" "env copied"
+    assert_contains "$rel" "-${GITSHA:0:7}" "sha7 in name"
+    assert_contains "$(cat "$DP_APPS_DIR/shop/compose.server.yml")" '127.0.0.1:18000:3000' "override"
+}
+test_release_uses_commit_not_worktree() {
+    _app private; _gitws a=one; echo two >"$(dp_workspace)/a"; echo new >"$(dp_workspace)/untracked"
+    local rel; rel=$(dp_release_new "$(dp_workspace)" "$GITSHA")
+    assert_eq one "$(cat "$rel/a")" "committed content"; assert_false untracked test -e "$rel/untracked"
+}
+test_release_without_env_gets_empty_one() {
+    _app private; _gitws f=x
+    local rel; rel=$(dp_release_new "$(dp_workspace)" "$GITSHA")
+    assert_true empty test -f "$rel/.env"; assert_eq 600 "$(stat -c %a "$rel/.env")" "mode"
+}
+test_release_dir_not_writable_by_workspace_mode() {
+    _app private; _gitws f=x; chmod 777 "$(dp_workspace)"
+    local rel; rel=$(dp_release_new "$(dp_workspace)" "$GITSHA")
+    assert_eq 755 "$(stat -c %a "$rel")" "release dir mode"
+}
+test_release_env_replaces_committed_symlink() {
+    _app private; _gitws f=x; mkdir -p "$DP_APPS_DIR/shop"; echo SECRET=v >"$DP_APPS_DIR/shop/.env"
+    echo keep >"$T/victim"; ln -s "$T/victim" "$(dp_workspace)/.env"
+    command git -C "$(dp_workspace)" add -A; command git -C "$(dp_workspace)" -c user.email=t@t -c user.name=t commit -qm link
+    GITSHA=$(command git -C "$(dp_workspace)" rev-parse HEAD)
+    local rel; rel=$(dp_release_new "$(dp_workspace)" "$GITSHA")
+    assert_false notlink test -L "$rel/.env"; assert_eq keep "$(cat "$T/victim")" "target untouched"; assert_eq SECRET=v "$(cat "$rel/.env")" "env"
+}
+test_release_name_is_utc() {
+    _app private; _gitws f=x
+    local rel; rel=$(TZ=Asia/Bangkok dp_release_new "$(dp_workspace)" "$GITSHA")
+    assert_eq "$(date -u +%Y%m%d-%H)" "$(basename "$rel" | cut -c1-11)" "UTC stamp"
+}
+test_git_is_hardened() {
+    _app private; dp_git /ws rev-parse HEAD
+    assert_contains "$(cat "$T/git.log")" "core.hooksPath=/dev/null" "no hooks"
+    assert_contains "$(cat "$T/git.log")" "core.fsmonitor=" "no fsmonitor"
+}
+test_git_runs_as_runner_user_when_present() {
+    _app private; getent() { [[ $1 == passwd && $2 == gh-runner ]] && return 0; command getent "$@"; }
+    dp_git /ws rev-parse HEAD
+    assert_contains "$(cat "$T/runuser.log")" "runuser -u gh-runner -- git" "as gh-runner"
+    assert_eq "" "$(cat "$T/git.log")" "not as root"
+}
+test_lock_wait_covers_worst_case() {
+    DP_BUILD_TIMEOUT=1200 DP_WAIT=120
+    local w; w=$(_dp_lock_wait); assert_true enough test "$w" -ge $(( 2 * 1200 + 2 * 120 ))
+}
+test_record_keeps_api_error() {
+    CF_TUNNEL_ID=t1; _curl_reply() { echo '{"success":false,"errors":[{"message":"Invalid API Token"}]}'; }
+    assert_false fails dp_cf_dns_del shop.example.com; assert_eq "Invalid API Token" "$DP_CF_ERROR" "real reason"
+}
+test_cf_api_does_not_retry_post() {
+    _curl_reply() { echo x >>"$T/tries"; return 28; }
+    assert_false fails dp_cf_api POST /zones/z1/dns_records '{}'
+    assert_eq 1 "$(wc -l <"$T/tries")" "one try"
+}
+test_dns_add_rechecks_after_failed_post() {
+    CF_TUNNEL_ID=t1
+    _curl_reply() { case "$*" in *"/zones?"*) echo '{"success":true,"result":[{"id":"z1","name":"example.com"}]}';;
+        *"-X POST"*) touch "$T/posted"; return 28;;
+        *"dns_records?name"*) if [[ -f $T/posted ]]; then echo '{"success":true,"result":[{"id":"r1","content":"t1.cfargotunnel.com","comment":"server-manager"}]}'
+                              else echo '{"success":true,"result":[]}'; fi;; esac; }
+    assert_true ok dp_cf_dns_add shop.example.com
+}
+test_dns_del_needs_our_comment() {
+    CF_TUNNEL_ID=t1; _dns_reply t1.cfargotunnel.com ""
+    dp_cf_dns_del shop.example.com
+    assert_not_contains "$(cat "$T/curl.log")" "-X DELETE" "hand-made record kept"
+}
+test_disconnect_reports_tunnel_delete_failure() {
+    _cf_ready_stub
+    _curl_reply() { case "$*" in *"-X DELETE"*cfd_tunnel*) echo '{"success":false,"errors":[{"message":"tunnel has active connections"}]}';;
+        *) echo '{"success":true,"result":[]}';; esac; }
+    assert_false fails dp_cf_disconnect yes
+    assert_contains "$DP_CF_ERROR" "tunnel has active connections" "reason"; assert_contains "$DP_CF_ERROR" "Cloudflare dashboard" "what to do"
+    assert_false conf_gone test -e "$DP_CF_CONF"
+}
+test_need_git_installs_when_missing() {
+    _dp_have() { [[ $1 != git ]]; }; apt-get() { echo "apt-get $*" >>"$T/apt.log"; }
+    dp_need_git; assert_contains "$(cat "$T/apt.log")" "install -y git" "installed"
+}
+test_deploy_checkout_without_git_history() {
+    _deployable shop; _git_reply() { case "$*" in *"rev-parse HEAD"*) return 128;; esac; return 0; }
+    assert_false fails dp_deploy shop; assert_contains "$(cat "$T/tg.log")" "has no git history" "reason"
+}
+test_mask_streams_lines() {
+    mkdir -p "$DP_APPS_DIR/shop"; echo 'K=secretvalue' >"$DP_APPS_DIR/shop/.env"
+    local t0=$SECONDS first
+    first=$( { echo a; sleep 3; echo b; } | dp_mask shop | { read -r l; echo "$l $(( SECONDS - t0 ))"; cat >/dev/null; } )
+    assert_eq a "${first% *}" "line"; assert_true early test "${first#* }" -lt 2
+}
+test_override_db_skips_network_mode_services() {
+    _app private shop; DP_NONET="sidecar"
+    local y; y=$(dp_override_text web sidecar)
+    assert_not_contains "$y" "sidecar:" "no networks for network_mode service"
+}
+test_write_override_reads_network_mode() {
+    _app private shop; mkdir -p "$T/rel"
+    _docker_reply() { case "$*" in *"config --services"*) printf 'web\nsidecar\n';;
+        *"config --format json"*) echo '{"services":{"web":{},"sidecar":{"network_mode":"service:web"}}}';; esac; return 0; }
+    dp_write_override "$T/rel"
+    assert_not_contains "$(cat "$DP_APPS_DIR/shop/compose.server.yml")" "sidecar:" "skipped"
+}
+test_quick_list() {
+    _docker_reply() { [[ $1 == ps ]] && printf 'server-manager-quick-shop\nserver-manager-quick-blog\n'; return 0; }
+    assert_eq $'blog\nshop' "$(dp_quick_list)" "names"
+}
+test_cf_connect_bad_token_shows_reason() {
+    _curl_reply() { echo '{"success":false,"errors":[{"message":"Invalid API Token"}]}'; }
+    dp_cf_connect newtoken; assert_eq "Invalid API Token" "$DP_CF_ERROR" "reason reaches the caller"
+}
+test_cf_connect_tunnel_step_error_shows_reason() {
+    _curl_reply() { case "$*" in
+        *tokens/verify*) echo '{"success":true,"result":{}}';;
+        *"/zones?"*) echo '{"success":true,"result":[{"id":"z1","name":"example.com","account":{"id":"acc1"}}]}';;
+        *) echo '{"success":false,"errors":[{"message":"Authentication error"}]}';; esac; }
+    assert_false fails dp_cf_connect tok; assert_eq "Authentication error" "$DP_CF_ERROR" "tunnel step reason"
+}
+
+test_cf_menu_disconnect_shows_failure() {
+    _cf_ready_stub
+    _curl_reply() { case "$*" in *"-X DELETE"*cfd_tunnel*) echo '{"success":false,"errors":[{"message":"tunnel has active connections"}]}';;
+        *) echo '{"success":true,"result":[]}';; esac; }
+    ANSWERS=$'disconnect\nyes\nyes' dp_cf_menu
+    assert_contains "$(cat "$T/ui.log")" "tunnel has active connections" "menu shows why"
+    assert_not_contains "$(cat "$T/ui.log")" "Disconnected." "not reported as clean"
+}
+test_cf_menu_shows_running_test_links() {
+    _docker_reply() { [[ $1 == ps ]] && printf 'server-manager-quick-shop\n'; return 0; }
+    ANSWERS="" dp_cf_menu
+    assert_contains "$(cat "$T/ui.log")" "Test links up: shop" "listed"
+}
+test_cf_status_shows_zone_error() {
+    _cf_ready_stub
+    _curl_reply() { echo '{"success":false,"errors":[{"message":"Authentication error"}]}'; }
+    assert_contains "$(_dp_cf_status_text)" "could not ask Cloudflare: Authentication error" "reason"
+}
+test_host_check_reports_cloudflare_error() {
+    _cf_ready_stub
+    _curl_reply() { echo '{"success":false,"errors":[{"message":"Authentication error"}]}'; }
+    assert_false refused _dp_host_free shop.example.com
+    assert_contains "$(cat "$T/ui.log")" "Authentication error" "real reason"
+    assert_not_contains "$(cat "$T/ui.log")" "not in a domain" "not the wrong reason"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

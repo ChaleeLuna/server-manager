@@ -7,7 +7,16 @@
 # dp_workspace  - where the app's runner checks the repo out
 dp_workspace() { local r=${APP_REPO#*/}; printf '%s/%s/_work/%s/%s' "$DP_RUNNER_DIR" "$APP_NAME" "$r" "$r"; }
 
-dp_git() { local d=$1; shift; git -c safe.directory='*' -C "$d" "$@"; }
+# dp_git <dir> args...  - git on the runner's checkout. Repo hooks and fsmonitor never run;
+# as root it runs as the runner user (the checkout is that user's), when it exists
+dp_git() {
+    local d=$1; shift
+    if (( EUID == 0 )) && getent passwd "$DP_RUNNER_USER" >/dev/null 2>&1; then
+        runuser -u "$DP_RUNNER_USER" -- git -c core.hooksPath=/dev/null -c core.fsmonitor= -C "$d" "$@"
+    else
+        git -c safe.directory='*' -c core.hooksPath=/dev/null -c core.fsmonitor= -C "$d" "$@"
+    fi
+}
 
 # dp_on_branch <ws>  - the checked-out commit is on origin/<APP_BRANCH>
 dp_on_branch() {
@@ -24,13 +33,16 @@ dp_rel_sha()  { printf '%s' "${1##*-}"; }
 dp_write_override() {
     local svcs d; d=$(dp_app_dir "$APP_NAME")
     svcs=$(dp_services "$1")
+    DP_NONET=$(docker compose --project-directory "$1" -f "$1/$APP_COMPOSE" config --format json 2>/dev/null |
+        jq -r '.services | to_entries[] | select(.value.network_mode != null) | .key' 2>/dev/null | paste -sd" " -)
     grep -qxF "$APP_SERVICE" <<<"$svcs" || svcs=$(printf '%s\n%s' "$APP_SERVICE" "$svcs")
     mkdir -p "$d"
     # shellcheck disable=SC2086
     dp_override_text $svcs >"$d/compose.server.yml"
 }
 
-# dp_release_new <ws> <sha>  - copies the checkout (no .git) + .env; prints the folder
+# dp_release_new <ws> <sha>  - the files of commit <sha> (not the working tree: nothing a
+# build step left behind) + .env; prints the folder
 dp_release_new() {
     local ws=$1 sha=$2 rel env real base tmp
     # the checkout belongs to the runner user: no part of its path may be a link elsewhere
@@ -38,9 +50,12 @@ dp_release_new() {
     base="$(readlink -f "$DP_RUNNER_DIR")/$APP_NAME/_work/$r/$r"
     real=$(readlink -f "$ws" 2>/dev/null)
     if [[ -L $w || -L $w/$r || -L $ws || ! -d $ws || $real != "$base" ]]; then echo "the checkout folder is not inside $DP_RUNNER_DIR/$APP_NAME/_work" >&2; return 1; fi
-    rel="$(dp_rel_dir)/$(date +%Y%m%d-%H%M%S)-${sha:0:7}"
+    [[ $sha =~ ^[0-9a-f]{7,40}$ ]] || { echo "not a commit id: $sha" >&2; return 1; }
+    rel="$(dp_rel_dir)/$(date -u +%Y%m%d-%H%M%S)-${sha:0:7}"
     mkdir -p "$rel" && chmod 755 "$rel" || return 1
-    tar -C "$real" --exclude=.git -cf - . | tar -C "$rel" --no-same-owner --no-overwrite-dir -xf - || return 1
+    dp_git "$real" archive --format=tar "$sha" | tar -C "$rel" --no-same-owner --no-overwrite-dir -xf -
+    local st=("${PIPESTATUS[@]}")
+    (( st[0] == 0 && st[1] == 0 )) || { echo "could not copy commit ${sha:0:7} out of the checkout" >&2; rm -rf -- "$rel"; return 1; }
     chmod 755 "$rel"                                  # never the checkout's own mode
     env="$(dp_app_dir "$APP_NAME")/.env"
     tmp=$(mktemp "$(dp_rel_dir)/.env.XXXXXX") || return 1    # written aside, then renamed over

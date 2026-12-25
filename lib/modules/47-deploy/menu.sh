@@ -117,15 +117,19 @@ _dp_cf_status_text() {
     echo "Tunnel:  $CF_TUNNEL_NAME ($CF_TUNNEL_ID)"
     echo "cloudflared: $(docker inspect -f '{{.State.Status}}' "$DP_CFD_CT" 2>/dev/null || echo "not running")"
     echo; echo "Domains the token sees:"
-    dp_cf_zones 2>/dev/null | awk '{print "  " $2}' || echo "  (could not ask Cloudflare: $DP_CF_ERROR)"
+    if dp_cf_zones >/dev/null 2>&1; then awk '{print "  " $2}' <<<"$DP_CF_ZONES"
+    else echo "  (could not ask Cloudflare: $DP_CF_ERROR)"; fi
     echo; echo "Routes:"
     dp_cf_ingress_json | jq -r '.config.ingress[] | select(.hostname) | "  https://\(.hostname)  ->  \(.service)"'
 }
 
 dp_cf_menu() {
-    local c tok a url
+    local c tok a url text q
     while :; do
-        c=$(UI_NOTAGS=1 ui_menu "Cloudflare" "Public apps go online through one Cloudflare Tunnel for this server." \
+        text="Public apps go online through one Cloudflare Tunnel for this server."
+        q=$(dp_quick_list | paste -sd, - | sed 's/,/, /g')
+        [[ -n $q ]] && text+=$'\n'"Test links up: $q"
+        c=$(UI_NOTAGS=1 ui_menu "Cloudflare" "$text" \
             connect    "Connect - paste a Cloudflare API token" \
             status     "Status - domains, tunnel, routes" \
             quick      "Quick test link - a temporary trycloudflare.com address" \
@@ -153,7 +157,8 @@ For testing only - the address changes every time it starts."
             disconnect)
                 ui_yesno "Cloudflare" "Disconnect? Public apps go offline and this tool's DNS records are deleted." || continue
                 local del=no; ui_yesno "Cloudflare" "Also delete the tunnel in Cloudflare?" && del=yes
-                dp_cf_disconnect "$del"; ui_msg "Cloudflare" "Disconnected." ;;
+                if dp_cf_disconnect "$del"; then ui_msg "Cloudflare" "Disconnected."
+                else ui_msg "Cloudflare" "Disconnected here, but $DP_CF_ERROR"; fi ;;
         esac
     done
 }

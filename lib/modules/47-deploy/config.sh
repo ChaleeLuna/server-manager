@@ -96,7 +96,9 @@ dp_db_name() { printf '%s' "${1//-/_}"; }
 dp_mask() {
     local env; env="$(dp_app_dir "$1")/.env"
     [[ -f $env ]] || { cat; return; }
-    awk 'NR == FNR {
+    local aw=(awk)                                   # mawk reads ahead unless told not to
+    awk -W version 2>/dev/null | grep -qi mawk && aw=(awk -W interactive)
+    "${aw[@]}" 'NR == FNR {
             sub(/\r$/, ""); if ($0 ~ /^[ \t]*(#|$)/) next
             sub(/^[ \t]*export[ \t]+/, "")
             i = index($0, "="); if (!i) next
@@ -114,11 +116,20 @@ dp_mask() {
                out = ""
                while ((p = index(line, vals[k])) > 0) { out = out substr(line, 1, p - 1) "***"; line = substr(line, p + length(vals[k])) }
                line = out line }
-           print line }' "$env" -
+           print line; fflush() }' "$env" -
 }
+
+_dp_have() { command -v "$1" >/dev/null 2>&1; }
 
 # dp_need_jq  - installs jq when missing
 dp_need_jq() {
-    command -v jq >/dev/null 2>&1 && return 0
+    _dp_have jq && return 0
     run_visible "Installing jq" apt-get install -y jq
+}
+
+# dp_need_git  - installs git when missing (without it the runner's checkout is a plain
+# download with no history, and a deploy cannot tell which commit it has)
+dp_need_git() {
+    _dp_have git && return 0
+    run_visible "Installing git" apt-get install -y git
 }
