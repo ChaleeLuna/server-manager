@@ -211,4 +211,26 @@ test_disk_manager_uses_safe_cleanup() {
     assert_not_contains "$(cat "$T/docker.log")" "system prune" "not system prune"
 }
 
+# --- Task 5: open ports ---------------------------------------------------------------------
+_ports_reply() {
+    _docker_reply() { [[ $1 == ps ]] && printf '%s\n' \
+        'web|0.0.0.0:8080->80/tcp, [::]:8080->80/tcp, 127.0.0.1:9000->9000/tcp' \
+        'db|5432/tcp' 'r|0.0.0.0:8000-8001->8000-8001/tcp' 'v6local|[::1]:7000->7000/tcp'; return 0; }
+}
+test_open_ports_parsing() {
+    _ports_reply; local o; o=$(dk_open_ports)
+    assert_eq 3 "$(grep -c . <<<"$o")" "three outside ports"
+    assert_contains "$o" $'web\t0.0.0.0:8080 -> 80/tcp' "v4"
+    assert_contains "$o" $'web\t[::]:8080 -> 80/tcp' "v6"
+    assert_contains "$o" $'r\t0.0.0.0:8000-8001 -> 8000-8001/tcp' "range"
+}
+test_ports_text_explains_fix() {
+    _ports_reply; local t; t=$(dk_ports_text)
+    assert_contains "$t" "ufw does not block them" "why"; assert_contains "$t" '127.0.0.1:8080:80' "fix"
+}
+test_no_open_ports_good() {
+    _docker_reply() { [[ $1 == ps ]] && echo 'db|5432/tcp'; return 0; }
+    assert_contains "$(dk_ports_text)" "No container is reachable from outside. Good." "none"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
