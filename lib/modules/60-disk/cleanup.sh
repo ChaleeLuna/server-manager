@@ -39,7 +39,7 @@ cleanup_menu() {
         (( n > 0 )) && items+=(snap "Old snap versions - $n" ON)
     fi
     if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
-        items+=(docker "Docker - stopped containers, unused images, build cache" OFF)
+        items+=(docker "Docker - old builds, build cache, stopped containers" OFF)
     fi
 
     if (( ${#items[@]} == 0 )); then
@@ -64,7 +64,7 @@ Tick what to remove (all safe; docker is off by default). Enter = clean." "${ite
             tmp)        find /tmp /var/tmp -xdev -type f -atime +10 -delete ;;
             coredump)   rm -rf /var/lib/systemd/coredump/* ;;
             snap)       snap list --all | awk '/disabled/ {print $1, $3}' | while read -r name rev; do snap remove "$name" --revision="$rev"; done ;;
-            docker)     docker system prune -f ;;
+            docker)     dk_clean_safe; echo "More: Docker > Disk usage" ;;
         esac
         log "OK   cleanup $s"
     done

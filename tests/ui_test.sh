@@ -239,6 +239,7 @@ test_notags_deploy() {
 test_notags_docker() {
     assert_notags /src/lib/modules/44-docker/menu.sh "Docker"
     assert_notags /src/lib/modules/44-docker/containers.sh 'Container: $n'
+    assert_notags /src/lib/modules/44-docker/disk.sh "Docker disk" "Disk usage"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

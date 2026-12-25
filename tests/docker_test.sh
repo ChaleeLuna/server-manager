@@ -157,4 +157,58 @@ test_action_reports_docker_error() {
     assert_contains "$(cat "$T/ui.log")" "Cannot connect to the Docker daemon" "reason shown"
 }
 
+# --- Task 4: disk usage and cleanup --------------------------------------------------------
+_df_reply() {
+    _docker_reply() { case "$*" in
+        "system df --format {{json .}}") cat <<'J'
+{"Type":"Images","TotalCount":"5","Active":"2","Size":"1.2GB","Reclaimable":"800MB (66%)"}
+{"Type":"Containers","TotalCount":"3","Active":"1","Size":"12.5kB","Reclaimable":"0B (0%)"}
+{"Type":"Local Volumes","TotalCount":"2","Active":"1","Size":"512MB","Reclaimable":"100MB (19%)"}
+{"Type":"Build Cache","TotalCount":"40","Active":"0","Size":"3.1GB","Reclaimable":"3.1GB"}
+J
+        ;; esac; return 0; }
+}
+test_to_bytes() {
+    assert_eq 1200000000 "$(dk_to_bytes 1.2GB)" "GB"
+    assert_eq 512000000 "$(dk_to_bytes 512MB)" "MB"
+    assert_eq 12500 "$(dk_to_bytes 12.5kB)" "kB"
+    assert_eq 0 "$(dk_to_bytes 0B)" "B"
+    assert_eq 3100000000 "$(dk_to_bytes '3.1GB (45%)')" "percent ignored"
+}
+test_used_bytes_sums_df() {
+    _df_reply; assert_eq 4812012500 "$(dk_used_bytes)" "sum"
+}
+test_df_text_lines() {
+    _df_reply; local t; t=$(dk_df_text)
+    assert_contains "$t" "Images" "images"; assert_contains "$t" "Build cache" "cache"
+    assert_contains "$t" "Volumes" "volumes"; assert_contains "$t" "never deletes them" "promise"
+}
+test_cleanup_spares_our_containers() {
+    _mkapp shop
+    _docker_reply() { [[ $1 == ps ]] && printf 'server-manager-postgres|\nsm-shop-web-1|sm-shop\nold-thing|\n'; return 0; }
+    assert_eq old-thing "$(dk_removable_stopped)" "only the foreign one"
+}
+test_cleanup_never_touches_volumes() {
+    _docker_reply() { [[ $1 == ps ]] && printf 'old-thing|\n'; return 0; }
+    dk_clean_safe >/dev/null
+    ANSWERS="stopped dangling cache allimages" dk_cleanup_menu >/dev/null
+    assert_contains "$(cat "$T/docker.log")" "docker rm old-thing" "removed stopped"
+    assert_contains "$(cat "$T/docker.log")" "image prune -a -f" "all images when ticked"
+    assert_not_contains "$(cat "$T/docker.log")" "volume rm" "no volume delete"
+    assert_not_contains "$(cat "$T/docker.log")" "volume prune" "no volume prune"
+    assert_not_contains "$(cat "$T/docker.log")" "system prune" "no system prune"
+}
+test_all_unused_images_off_by_default() {
+    ANSWERS="" dk_cleanup_menu
+    local a; a=$(cat "$T/check.args")
+    assert_eq OFF "$(grep -A2 -x allimages <<<"$a" | sed -n 3p)" "allimages off"
+    local k; for k in stopped dangling cache; do assert_eq ON "$(grep -A2 -x "$k" <<<"$a" | sed -n 3p)" "$k on"; done
+}
+test_disk_manager_uses_safe_cleanup() {
+    _docker_reply() { return 0; }
+    ANSWERS="docker" cleanup_menu </dev/null >/dev/null 2>&1
+    assert_contains "$(cat "$T/docker.log")" "image prune -f" "safe set"
+    assert_not_contains "$(cat "$T/docker.log")" "system prune" "not system prune"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

@@ -9,9 +9,6 @@ dk_counts() {
         awk '$1 == "running" {r++; next} NF {s++} END {print r + 0, s + 0}'
 }
 
-# dk_used_bytes  - bytes Docker uses on disk (filled in by disk.sh)
-dk_used_bytes() { echo 0; }
-
 # dk_header <state>  - the menu text for that docker_state
 dk_header() {
     local r s b
