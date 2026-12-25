@@ -98,4 +98,63 @@ test_header_counts() {
     assert_contains "$(dk_header ready)" "2 running · 1 stopped" "counts"
 }
 
+# --- Task 3: containers -------------------------------------------------------------------
+_mkapp() { mkdir -p "$DP_APPS_DIR/$1"; printf 'APP_REPO=me/%s\nAPP_SERVICE=web\nAPP_PORT=3000\nAPP_MODE=private\n' "$1" >"$DP_APPS_DIR/$1/app.conf"; }
+# _ct <state> <project>  - docker inspect answers for the container under test
+_ct() { CT_STATE=$1 CT_PROJ=$2
+    _docker_reply() { case "$1" in inspect) echo "$CT_STATE|$CT_PROJ";;
+        logs) echo "key=secretvalue";;
+        restart) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock" >&2; return 1;; esac; return 0; }; }
+test_owner_labels() {
+    _mkapp shop
+    assert_eq "Deploy: shop" "$(dk_owner x sm-shop)" "deploy"
+    assert_eq "Database" "$(dk_owner server-manager-postgres "")" "db"
+    assert_eq "Cloudflare" "$(dk_owner server-manager-cloudflared "")" "cf"
+    assert_eq "blog" "$(dk_owner web blog)" "project"
+}
+test_owned_is_exact() {
+    _mkapp shop
+    assert_false lookalike dk_owned server-manager-postgres-old ""
+    assert_false unknown_app dk_owned x sm-unknown
+    assert_true app dk_owned x sm-shop
+}
+test_items_running_first() {
+    _docker_reply() { case "$1" in
+        ps) printf 'b|exited||\na|running|0.0.0.0:8080->80/tcp, [::]:8080->80/tcp|\n';;
+        stats) printf 'a|1.50%%|12MiB / 1.9GiB\n';; esac; return 0; }
+    local out; out=$(dk_container_items)
+    assert_eq a "$(head -n1 <<<"$out" | cut -f1)" "running first"
+    assert_contains "$(head -n1 <<<"$out")" "12MiB" "ram"; assert_contains "$(head -n1 <<<"$out")" "8080" "port"
+    assert_contains "$(sed -n 2p <<<"$out")" "exited · - -" "stopped has no cpu/ram"
+}
+test_no_containers_says_so() {
+    _docker_reply() { return 0; }
+    ANSWERS="" dk_containers
+    assert_contains "$(cat "$T/ui.log")" "No containers yet." "said"
+    assert_not_contains "$(cat "$T/ui.log")" "MENU Containers" "no empty picker"
+}
+test_stop_owned_asks_with_effect() {
+    _mkapp shop; _ct running sm-shop
+    ANSWERS=$'stop\nno' dk_container_menu sm-shop-web-1
+    assert_contains "$(cat "$T/ui.log")" "shop's website goes down" "effect"
+    assert_contains "$(cat "$T/ui.log")" "(Deploy > Apps)" "where"
+    assert_not_contains "$(cat "$T/docker.log")" "docker stop" "not stopped"
+}
+test_stop_other_no_question() {
+    _ct running blog
+    ANSWERS=$'stop' dk_container_menu web
+    assert_contains "$(cat "$T/docker.log")" "docker stop web" "stopped"
+    assert_not_contains "$(cat "$T/ui.log")" "YESNO" "no question"
+}
+test_logs_of_app_are_masked() {
+    _mkapp shop; echo 'K=secretvalue' >"$DP_APPS_DIR/shop/.env"; _ct running sm-shop
+    ANSWERS=$'logs' dk_container_menu sm-shop-web-1
+    assert_contains "$(cat "$T/ui.log")" "key=***" "masked"; assert_not_contains "$(cat "$T/ui.log")" "secretvalue" "hidden"
+}
+test_action_reports_docker_error() {
+    _ct running blog
+    ANSWERS=$'restart' dk_container_menu web
+    assert_contains "$(cat "$T/ui.log")" "Cannot connect to the Docker daemon" "reason shown"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
