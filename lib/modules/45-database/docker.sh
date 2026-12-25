@@ -15,7 +15,7 @@ db_notify() {
 
 db_compose() { docker compose --project-directory "$DB_DIR" -f "$DB_COMPOSE" "$@"; }
 
-db_have_docker() { command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; }
+db_have_docker() { _dk_have_cmd && docker compose version >/dev/null 2>&1; }
 
 _db_compose_missing() {
     ui_msg "Database" "Docker is installed, but its compose plugin is missing. Install it:
@@ -25,14 +25,11 @@ then come back here."
 }
 
 db_need_docker() {
-    if ! command -v docker >/dev/null 2>&1; then
-        ui_msg "Database" "Docker is not installed. Use: Database > Install PostgreSQL."; return 1
-    fi
-    docker compose version >/dev/null 2>&1 || { _db_compose_missing; return 1; }
-    if ! docker info >/dev/null 2>&1; then
-        ui_msg "Database" "Docker is installed but not running. Start it:
-  systemctl start docker"; return 1
-    fi
+    case $(docker_state) in
+        none)      ui_msg "Database" "Docker is not installed. Use: Database > Install PostgreSQL."; return 1 ;;
+        nocompose) _db_compose_missing; return 1 ;;
+        stopped)   docker_need "Database" "Database > Install PostgreSQL"; return 1 ;;
+    esac
 }
 
 db_state() { docker inspect -f '{{.State.Health.Status}}' "$DB_CT" 2>/dev/null | head -n1; }
@@ -64,22 +61,14 @@ db_wait_healthy() {
     return 1
 }
 
+# db_install_docker  - Docker for PostgreSQL through the shared installer; a missing compose
+# plugin only gets the how-to (Database never installs packages on its own)
 db_install_docker() {
-    db_have_docker && return 0
-    command -v docker >/dev/null 2>&1 && { _db_compose_missing; return 1; }
-    ui_yesno "Install Docker" "Docker is not installed. Install it now with Docker's official script
-(https://get.docker.com)? It adds Docker's package source and installs
-docker and the compose plugin." || return 1
-    clear
-    echo "Installing Docker ..."
-    if curl -fsSL https://get.docker.com | sh && db_have_docker; then
-        log "OK   docker installed (get.docker.com)"; return 0
-    fi
-    log "FAIL docker install"
-    ui_msg "Install Docker" "Docker could not be installed. Try by hand:
-  curl -fsSL https://get.docker.com | sh
-then come back to: Database > Install PostgreSQL."
-    return 1
+    case $(docker_state) in
+        ready)     return 0 ;;
+        nocompose) _db_compose_missing; return 1 ;;
+    esac
+    docker_install "Install Docker" "Database > Install PostgreSQL"
 }
 
 db_install() {
