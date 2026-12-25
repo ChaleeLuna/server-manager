@@ -17,7 +17,7 @@ DP_APPS_DIR=$CONF_DIR/apps
 
 fails=0
 check() { if "${@:2}"; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
-cleanup() { docker rm -f smtest-web smtest-stopped >/dev/null 2>&1; }
+cleanup() { docker rm -f smtest-web smtest-stopped >/dev/null 2>&1; docker volume rm smtest-vol >/dev/null 2>&1; }
 trap cleanup EXIT
 cleanup
 
@@ -37,5 +37,12 @@ check "header has size"            grep -q ' used$' <<<"$(dk_header ready)"
 check "df sizes are numbers"       bash -c '[[ $1 =~ ^[0-9]+$ ]] && (( $1 > 0 ))' _ "$(dk_used_bytes)"
 check "stopped one is removable"   grep -qx smtest-stopped <<<"$(dk_removable_stopped)"
 check "df text"                    grep -q "Build cache" <<<"$(dk_df_text)"
+docker volume create smtest-vol >/dev/null
+check "unused volume listed"       grep -q "^  smtest-vol  " <<<"$(dk_df_text)"
+check "reclaim is a number"        bash -c '[[ $1 =~ ^[0-9]+$ ]]' _ "$(_dk_reclaim Images)"
+check "dangling is a number"       bash -c '[[ $1 =~ ^[0-9]+$ ]]' _ "$(_dk_dangling_bytes)"
+docker pause smtest-web >/dev/null
+check "paused counted"             grep -q " 1 paused" <<<"$(dk_header ready)"
+docker unpause smtest-web >/dev/null
 echo "---- $fails failure(s)"
 exit $(( fails > 0 ))

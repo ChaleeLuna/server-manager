@@ -23,6 +23,26 @@ dk_used_bytes() {
     echo "$t"
 }
 
+# _dk_used_fresh  - DK_USED = dk_used_bytes, asked again after 60 s at most (the menu
+# redraws often and docker system df can take seconds)
+_dk_used_fresh() {
+    [[ -n ${DK_USED_AT:-} ]] && (( SECONDS - DK_USED_AT < 60 )) && return 0
+    DK_USED=$(dk_used_bytes); DK_USED_AT=$SECONDS
+}
+
+# _dk_human <bytes>  - "3.1 GB", "800 MB", "12 kB"
+_dk_human() { awk -v b="$1" 'BEGIN { if (b >= 1e9) printf "%.1f GB\n", b / 1e9; else if (b >= 1e6) printf "%d MB\n", b / 1e6; else if (b >= 1e3) printf "%d kB\n", b / 1e3; else printf "%d B\n", b }'; }
+
+# _dk_reclaim <type>  - bytes docker system df says can be freed for that type
+_dk_reclaim() { local ty n a s r; while IFS='|' read -r ty n a s r; do [[ $ty == "$1" ]] && { dk_to_bytes "$r"; return; }; done < <(_dk_df 2>/dev/null); echo 0; }
+
+# _dk_dangling_bytes  - size of the <none> images (shared layers make it an estimate)
+_dk_dangling_bytes() {
+    local s t=0
+    while IFS= read -r s; do [[ -n $s ]] && t=$(( t + $(dk_to_bytes "$s") )); done < <(docker images -f dangling=true --format '{{.Size}}' 2>/dev/null)
+    echo "$t"
+}
+
 _dk_root() { local d; d=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null); [[ -d $d ]] && echo "$d" || echo /; }
 _dk_free_kb() { df -Pk "$(_dk_root)" | awk 'NR == 2 {print $4}'; }
 
@@ -40,14 +60,15 @@ dk_df_text() {
     done <<<"$df"
     echo
     echo "Volumes hold data (databases, uploads) - this tool never deletes them."
-    local v; v=$(docker volume ls -qf dangling=true 2>/dev/null)
-    if [[ -n $v ]]; then echo "Volumes no container uses (kept):"; sed 's/^/  /' <<<"$v"; fi
+    local v; v=$(docker system df -v --format '{{range .Volumes}}{{.Name}}|{{.Links}}|{{.Size}}{{println}}{{end}}' 2>/dev/null |
+        awk -F'|' '$1 != "" && $2 == 0 {printf "  %s  %s\n", $1, $3}')
+    if [[ -n $v ]]; then echo "Volumes no container uses (kept):"; echo "$v"; fi
 }
 
 # dk_removable_stopped  - stopped containers that are not this tool's
 dk_removable_stopped() {
     local n p
-    docker ps -a --filter status=exited --filter status=created \
+    docker ps -a --filter status=exited --filter status=created --filter status=dead \
         --format '{{.Names}}|{{.Label "com.docker.compose.project"}}' 2>/dev/null |
         while IFS='|' read -r n p; do [[ -n $n ]] && ! dk_owned "$n" "$p" && echo "$n"; done
 }
@@ -63,13 +84,18 @@ dk_clean_safe() {
 }
 
 dk_cleanup_menu() {
-    local sel before after s
+    local sel before after s nstop dang cache imgs
+    ui_info "Docker disk" "Measuring what can be freed..."
+    nstop=$(dk_removable_stopped | grep -c .)
+    dang=$(_dk_human "$(_dk_dangling_bytes)")
+    cache=$(_dk_human "$(_dk_reclaim "Build Cache")")
+    imgs=$(_dk_human "$(_dk_reclaim Images)")
     sel=$(UI_NOTAGS=1 ui_checklist "Docker disk" "Free on the Docker disk: $(human_kb "$(_dk_free_kb)")
 Volumes are never deleted. Enter = clean." \
-        stopped   "Stopped containers - not this tool's apps, database or tunnel" ON \
-        dangling  "Old builds - <none> images" ON \
-        cache     "Build cache - next build is slower" ON \
-        allimages "All unused images - pulled again when needed" OFF) || return
+        stopped   "Stopped containers - $nstop (not this tool's apps, db, tunnel)" ON \
+        dangling  "Old builds - <none> images, about $dang" ON \
+        cache     "Build cache - $cache, next build is slower" ON \
+        allimages "All unused images - $imgs, pulled again when needed" OFF) || return
     [[ -n $sel ]] || return
     before=$(_dk_free_kb)
     [[ $UI != plain ]] && clear
@@ -84,7 +110,7 @@ Volumes are never deleted. Enter = clean." \
         esac
         log "OK   docker cleanup $s"
     done
-    after=$(_dk_free_kb)
+    after=$(_dk_free_kb); DK_USED_AT=""
     echo
     echo "Freed: $(human_kb $(( after > before ? after - before : 0 )))   (free now: $(human_kb "$after"))"
     read -rp "Press Enter to continue..." _ </dev/tty

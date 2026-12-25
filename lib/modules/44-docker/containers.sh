@@ -32,6 +32,13 @@ _dk_host_ports() {
     echo "${p:--}"
 }
 
+# _dk_stats_fresh  - DK_STATS = docker stats of running containers, asked again after
+# 10 s at most or after a start / stop (it takes a second or two)
+_dk_stats_fresh() {
+    [[ -n ${DK_STATS_AT:-} ]] && (( SECONDS - DK_STATS_AT < 10 )) && return 0
+    DK_STATS=$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}' 2>/dev/null); DK_STATS_AT=$SECONDS
+}
+
 # dk_container_items  - (1 + the docker error when Docker does not answer) one container per line: "<name>\t<state> · <cpu> <ram> · <ports> · <owner>",
 # running first, then by name
 dk_container_items() {
@@ -39,8 +46,7 @@ dk_container_items() {
     list=$(docker ps -a --format '{{.Names}}|{{.State}}|{{.Ports}}|{{.Label "com.docker.compose.project"}}' 2>&1) ||
         { echo "$list"; return 1; }                # the docker error, for the caller to show
     [[ -n $list ]] || return 0
-    grep -q '|running|' <<<"$list" &&
-        stats=$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}' 2>/dev/null)
+    grep -q '|running|' <<<"$list" && { _dk_stats_fresh; stats=$DK_STATS; }
     while IFS='|' read -r n st ports proj; do
         [[ -n $n ]] || continue
         cpu=- mem=-
@@ -59,6 +65,7 @@ dk_containers() {
     local items=() n line c out
     while :; do
         items=()
+        _dk_stats_fresh                             # here, so the subshell below finds it cached
         out=$(dk_container_items) || { ui_msg "Containers" "Could not ask Docker:
 $out"; return; }
         while IFS=$'\t' read -r n line; do [[ -n $n ]] && items+=("$n" "$line"); done <<<"$out"
@@ -114,12 +121,12 @@ $info"; return 1; }
             details "Details - image, ports, networks, mounts (only shows)")
         c=$(UI_NOTAGS=1 ui_menu "Container: $n" "$st${own:+ · $own}" "${items[@]}") || return
         case $c in
-            start)  _dk_do start "$n" ;;
+            start)  _dk_do start "$n"; DK_STATS_AT="" ;;
             stop|restart)
                 if dk_owned "$n" "$proj"; then
                     ui_yesno "Container: $n" "${c^} $n? $(_dk_effect "$n" "$proj")" || continue
                 fi
-                _dk_do "$c" "$n" ;;
+                _dk_do "$c" "$n"; DK_STATS_AT="" ;;
             logs)   docker logs --tail 200 -t "$n" 2>&1 | _dk_mask "$proj" | ui_text "Logs of $n" ;;
             follow) [[ $UI != plain ]] && clear
                     echo "==== Logs of $n - Ctrl+C to go back ===="

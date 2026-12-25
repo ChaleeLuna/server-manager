@@ -3,22 +3,22 @@
 #  44-docker/menu.sh - the Docker menu and its header
 # =============================================================================
 
-# dk_counts  - prints "<running> <stopped>"
+# dk_counts  - prints "<running> <paused> <stopped>"
 dk_counts() {
     docker ps -a --format '{{.State}}' 2>/dev/null |
-        awk '$1 == "running" {r++; next} NF {s++} END {print r + 0, s + 0}'
+        awk '$1 == "running" {r++; next} $1 == "paused" {p++; next} NF {s++} END {print r + 0, p + 0, s + 0}'
 }
 
 # dk_header <state>  - the menu text for that docker_state
 dk_header() {
-    local r s b
+    local r p s b
     case $1 in
         none)      echo "Docker is not installed." ;;
         nocompose) echo "Docker is installed, but its compose plugin is missing. Use Install." ;;
         stopped)   echo "Docker is installed but not running." ;;
-        *)         read -r r s < <(dk_counts)
-                   b=$(dk_used_bytes)
-                   printf '%s running · %s stopped' "$r" "$s"
+        *)         read -r r p s < <(dk_counts)
+                   _dk_used_fresh; b=$DK_USED
+                   printf '%s running' "$r"; (( p > 0 )) && printf ' · %s paused' "$p"; printf ' · %s stopped' "$s"
                    (( b > 0 )) && printf ' · %s used' "$(human_kb $(( b / 1024 )))"
                    echo ;;
     esac
@@ -39,6 +39,7 @@ dk_menu() {
     local c st first
     while :; do
         st=$(docker_state)
+        [[ $st == ready ]] && _dk_used_fresh          # here, so the header's subshell finds it cached
         first=()
         [[ $st == stopped ]] && first=(
             start      "Start Docker - systemctl enable --now docker")

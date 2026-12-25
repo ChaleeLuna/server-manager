@@ -45,6 +45,13 @@ Try by hand:
 then come back to: $5."
 }
 
+# _dk_not_running <title>  - Docker is there but its service would not start
+_dk_not_running() {
+    ui_msg "$1" "Docker is installed but did not start. See why:
+  journalctl -u docker -n 50
+then try: systemctl start docker"
+}
+
 # docker_install <title> <come-back path>  - 0 when Docker is ready afterwards
 docker_install() {
     local title=$1 back=$2 out st
@@ -52,7 +59,8 @@ docker_install() {
     case $st in
         ready)     return 0 ;;
         nocompose) docker_install_compose "$title" "$back"; return ;;
-        stopped)   systemctl enable --now docker >/dev/null 2>&1; docker_ready && return 0 ;;
+        stopped)   systemctl enable --now docker >/dev/null 2>&1; docker_ready && return 0
+                   _dk_not_running "$title"; return 1 ;;
     esac
     if [[ $st == none ]]; then
         ui_yesno "Install Docker" "Docker is not installed. Install it now with Docker's official script
@@ -63,6 +71,7 @@ docker and the compose plugin." || return 1
         systemctl enable --now docker >/dev/null 2>&1
     fi
     if docker_ready; then log "OK   docker installed (get.docker.com)"; rm -f "$out"; return 0; fi
+    [[ $(docker_state) == stopped ]] && { _dk_not_running "$title"; rm -f "$out"; return 1; }
     log "FAIL docker install"
     _dk_failed "$title" "Docker" "$out" "curl -fsSL https://get.docker.com | sh" "$back"
     rm -f "$out"; return 1
@@ -74,7 +83,11 @@ docker_install_compose() {
     ui_yesno "Install Docker" "Docker is installed, but its compose plugin is missing. Install it now
 (apt-get install docker-compose-plugin)?" || { rm -f "$out"; return 1; }
     run_visible "Installing the compose plugin" _dk_apt_compose "$out"
-    if docker compose version >/dev/null 2>&1; then rm -f "$out"; log "OK   compose plugin installed"; docker_ready; return; fi
+    if docker compose version >/dev/null 2>&1; then
+        rm -f "$out"; log "OK   compose plugin installed"
+        docker_ready && return 0
+        _dk_not_running "$1"; return 1
+    fi
     _dk_failed "$1" "The compose plugin" "$out" "apt install docker-compose-plugin   (or docker-compose-v2)" "${2:-Docker > Install}"
     rm -f "$out"; return 1
 }

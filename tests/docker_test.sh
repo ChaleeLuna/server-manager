@@ -266,4 +266,57 @@ test_disk_usage_without_jq() {
     assert_eq 4812012500 "$(dk_used_bytes)" "sum"; assert_contains "$(dk_df_text)" "Build cache" "table"
 }
 
+# --- deferred minors ------------------------------------------------------------------------
+test_install_stopped_says_not_running() {
+    _docker_reply() { [[ $1 == info ]] && return 1; return 0; }; _systemctl_reply() { return 1; }
+    docker_install "Docker" "Docker > Install"; assert_eq 1 $? "fails"
+    assert_contains "$(cat "$T/ui.log")" "installed but did not start" "right reason"
+    assert_not_contains "$(cat "$T/ui.log")" "could not be installed" "not an install failure"
+}
+test_compose_installed_but_daemon_down_says_so() {
+    _docker_reply() { case "$1" in compose) [[ -f $T/cplug ]];; info) return 1;; esac; }
+    _apt-get_reply() { touch "$T/cplug"; }      # runs in a pipe: a file, not a variable
+    ANSWERS=yes docker_install_compose "Add app" "Deploy > Apps > Add app"; assert_eq 1 $? "not ready"
+    assert_contains "$(cat "$T/ui.log")" "installed but did not start" "said"
+}
+test_checklist_shows_what_each_frees() {
+    _df_reply_v
+    ANSWERS="" dk_cleanup_menu
+    local a; a=$(cat "$T/check.args")
+    assert_contains "$a" "Old builds - <none> images, about 300 MB" "dangling size"
+    assert_contains "$a" "Build cache - 3.1 GB, next build is slower" "cache size"
+    assert_contains "$a" "All unused images - 800 MB, pulled again when needed" "images size"
+    assert_contains "$a" "Stopped containers - 2 (not this tool's apps, db, tunnel)" "count"
+}
+test_unused_volumes_show_size() {
+    _df_reply_v
+    assert_contains "$(dk_df_text)" "oldvol  1.5GB" "size listed"
+    assert_not_contains "$(dk_df_text)" "usedvol" "used volume not listed"
+}
+test_header_size_is_cached() {
+    _df_reply; dk_header ready >/dev/null; dk_header ready >/dev/null
+    assert_eq 1 "$(grep -c 'system df' "$T/docker.log")" "one df for two redraws"
+}
+test_stats_cached_between_picker_redraws() {
+    _docker_reply() { case "$1" in ps) echo 'a|running||';; stats) echo 'a|1%|1MiB / 1GiB';; esac; return 0; }
+    dk_container_items >/dev/null; dk_container_items >/dev/null
+    assert_eq 1 "$(grep -c 'docker stats' "$T/docker.log")" "one stats call"
+}
+test_dead_containers_removable() {
+    dk_removable_stopped >/dev/null
+    assert_contains "$(cat "$T/docker.log")" "status=dead" "dead included"
+}
+test_paused_counted_apart() {
+    _docker_reply() { [[ $1 == ps ]] && printf 'running\npaused\nexited\n'; return 0; }
+    assert_contains "$(dk_header ready)" "1 running · 1 paused · 1 stopped" "paused shown"
+}
+_df_reply_v() {
+    _docker_reply() { case "$*" in
+        "system df --format "*) printf '%s\n' 'Images|5|2|1.2GB|800MB (66%)' 'Containers|3|1|12.5kB|0B (0%)' \
+            'Local Volumes|2|1|2GB|1.5GB (75%)' 'Build Cache|40|0|3.1GB|3.1GB';;
+        "system df -v --format "*) printf '%s\n' 'oldvol|0|1.5GB' 'usedvol|1|500MB';;
+        "images -f dangling=true"*) printf '%s\n' '200MB' '100MB';;
+        ps*) printf '%s\n' 'old-a|' 'old-b|';; esac; return 0; }
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
