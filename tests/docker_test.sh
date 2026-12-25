@@ -19,6 +19,7 @@ setup_env() {
     done
     DB_DIR=$CONF_DIR/postgres DB_COMPOSE=$DB_DIR/compose.yml
     DP_APPS_DIR=$CONF_DIR/apps DP_SRV=$T/srv DP_RUNNER_DIR=$T/runner
+    DK_DAEMON_JSON=$T/daemon.json DK_WAIT=1
     touch "$T/all.log" "$T/tg.log" "$T/ui.log"
 
     # stubs ------------------------------------------------------------------------
@@ -317,6 +318,51 @@ _df_reply_v() {
         "system df -v --format "*) printf '%s\n' 'oldvol|0|1.5GB' 'usedvol|1|500MB';;
         "images -f dangling=true"*) printf '%s\n' '200MB' '100MB';;
         ps*) printf '%s\n' 'old-a|' 'old-b|';; esac; return 0; }
+}
+
+# --- log limits: Task 1 ----------------------------------------------------------------------
+test_log_state_unlimited_without_file() { assert_eq unlimited "$(dk_log_state)" "none"; }
+test_log_state_reads_limit() {
+    echo '{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}' >"$DK_DAEMON_JSON"
+    assert_eq "10m x 3" "$(dk_log_state)" "limit"
+}
+test_set_keeps_other_keys() {
+    echo '{"data-root":"/data/docker","log-opts":{"labels":"x"}}' >"$DK_DAEMON_JSON"
+    assert_true ok dk_log_set 20m 5
+    local j=$DK_DAEMON_JSON
+    assert_eq /data/docker "$(jq -r '.["data-root"]' "$j")" "other key"
+    assert_eq x "$(jq -r '.["log-opts"].labels' "$j")" "other log-opt"
+    assert_eq 20m "$(jq -r '.["log-opts"]["max-size"]' "$j")" "size"
+    assert_eq '"5"' "$(jq -c '.["log-opts"]["max-file"]' "$j")" "files as string"
+    assert_eq json-file "$(jq -r '.["log-driver"]' "$j")" "driver"
+    assert_contains "$(cat "$j.bak")" "data-root" "backup"
+    assert_contains "$(cat "$T/systemctl.log")" "restart docker" "restarted"
+}
+test_set_empty_file_is_ok() {
+    : >"$DK_DAEMON_JSON"
+    assert_true ok dk_log_set 10m 3; assert_eq 10m "$(jq -r '.["log-opts"]["max-size"]' "$DK_DAEMON_JSON")" "written"
+}
+test_set_refuses_invalid_json() {
+    echo '{bad' >"$DK_DAEMON_JSON"
+    assert_false refused dk_log_set 10m 3
+    assert_eq '{bad' "$(cat "$DK_DAEMON_JSON")" "unchanged"; assert_contains "$DK_REASON" "not valid JSON" "reason"
+    assert_false "no restart" test -s "$T/systemctl.log"
+}
+test_set_rejects_bad_values() {
+    assert_false size dk_log_set 10x 3; assert_false zero dk_log_set 10m 0; assert_false many dk_log_set 10m 21
+    assert_false "nothing written" test -e "$DK_DAEMON_JSON"
+}
+test_set_restores_when_docker_fails() {
+    echo '{"data-root":"/x"}' >"$DK_DAEMON_JSON"
+    _docker_reply() { [[ $1 == info ]] && return 1; return 0; }
+    assert_false fails dk_log_set 10m 3
+    assert_eq '{"data-root":"/x"}' "$(cat "$DK_DAEMON_JSON")" "restored"
+    assert_eq 2 "$(grep -c 'restart docker' "$T/systemctl.log")" "restarted twice"
+    assert_contains "$DK_REASON" "journalctl -u docker -n 50" "where to look"
+}
+test_no_comeback_lists_policy_no() {
+    _docker_reply() { case "$1" in ps) printf 'id1\nid2\n';; inspect) printf '/a|no\n/b|unless-stopped\n';; esac; return 0; }
+    assert_eq a "$(dk_no_comeback)" "only policy no"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
