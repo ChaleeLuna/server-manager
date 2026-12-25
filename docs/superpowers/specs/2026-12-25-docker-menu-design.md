@@ -37,8 +37,13 @@ Menus follow the house style: `UI_NOTAGS=1`, items "<Item> - <what it does>", at
 characters; pickers keep their tags.
 
 ### Header / states
+*Builder call:* "ready" = the `docker` command + the compose plugin + the daemon running
+(`docker_ready`). The compose 2.24.4 floor stays a Deploy check (`dp_compose_version_ok`).
 - Docker not installed: text "Docker is not installed." and only Install and Help work (the
   other items say "Install Docker first: Docker > Install.").
+- Docker installed but the compose plugin missing: text says so; Install offers
+  `apt-get install -y docker-compose-plugin`, falling back to `docker-compose-v2` (today's two
+  package names), run with `run_visible`.
 - Installed but the daemon is not running: text says so, and an extra item
   `start "Start Docker - systemctl enable --now docker"` appears first.
 - Running: "<n> running · <m> stopped · <size> used" (size = sum of `docker system df` sizes).
@@ -72,7 +77,10 @@ characters; pickers keep their tags.
   (stopped), volumes (total / not used by any container), build cache - and free space on the
   Docker data root (`docker info -f '{{.DockerRootDir}}'`, `df`).
 - "Free space" checklist (each line shows what it would free, from `docker system df`):
-  - Stopped containers - `docker container prune -f` (ON)
+  - Stopped containers - removed one by one with `docker rm` (ON). *Builder call:* this tool's own
+    containers are never removed here (names `server-manager-*`, compose projects `sm-*`): a
+    stopped Deploy app only comes back by deploying again, so removing it would turn "start it
+    again" into "redeploy". The line says "(not this tool's apps, database or tunnel)".
   - Dangling images (old builds, `<none>`) - `docker image prune -f` (ON)
   - Build cache - `docker builder prune -f` (ON; note: next build is slower)
   - All unused images - `docker image prune -a -f` (OFF; note: pulled again when needed)
@@ -100,11 +108,17 @@ characters; pickers keep their tags.
   Database keeps its messages (calls the shared ones). Same official script
   (`curl -fsSL https://get.docker.com | sh`), run with `run_visible` so the output and the
   exit code stay on screen, then `systemctl enable --now docker`.
+- *Builder call:* `docker_install <title> <come-back path>` - the caller passes its own title and
+  where to come back to ("Database > Install PostgreSQL", "Deploy > Apps > Add app",
+  "Docker > Install"), so Database keeps its wording; the install output is also saved
+  (`tee` to a temp file) so the reason can be read from it. Database and Deploy get the same
+  on-screen output and "Press Enter" pause as Docker > Install.
 - On failure the message gives the likely reason when the output shows it:
   "not valid yet" -> the server clock is wrong (Server Settings > Date & time > Sync ON);
   "No space left on device" -> the disk is full (Disk Manager > Free disk space).
-- Deploy > Apps > Add app checks `docker_ready` first and offers Docker > Install's installer
-  when Docker is missing (today it fails later at deploy time).
+- Deploy > Apps > Add app checks Docker first (`docker_need "Add app" "Deploy > Apps > Add app"`):
+  not installed -> offers the installer; daemon stopped -> says how to start it; compose older
+  than 2.24.4 -> says to update it (Updates menu) - instead of failing later at deploy time.
 
 ### Help
 Short help text in the house style (64 columns or less): what each part does, the firewall
