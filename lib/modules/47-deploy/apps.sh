@@ -107,7 +107,14 @@ copy the token after --token (valid 1 hour). Leave empty to do it later.") || to
     return 1
 }
 
+# _dp_docker_ok  - Docker ready and new enough for Deploy, or says what to do
+_dp_docker_ok() {
+    docker_need "Add app" "Deploy > Apps > Add app" || return 1
+    dp_compose_version_ok || { ui_msg "Add app" "$DP_REASON: Updates"; return 1; }
+}
+
 dp_add_app() {
+    _dp_docker_ok || return 1
     dp_app_defaults
     APP_NAME=$(_dp_ask "Add app" "Short name for the app (small letters, digits, -), e.g. shop" "" _dp_new_name \
         "Use small letters, digits and -, starting with a letter (at most 31).") || return 1

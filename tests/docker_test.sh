@@ -233,4 +233,12 @@ test_no_open_ports_good() {
     assert_contains "$(dk_ports_text)" "No container is reachable from outside. Good." "none"
 }
 
+# --- Task 6: help ---------------------------------------------------------------------------
+test_help_lines_fit() {
+    dk_help
+    local t; t=$(sed -n '/^TEXT/,$p' "$T/ui.log" | sed 1d)
+    assert_contains "$t" "never deletes" "volume promise"
+    assert_eq "" "$(awk 'length > 64' <<<"$t")" "lines over 64"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

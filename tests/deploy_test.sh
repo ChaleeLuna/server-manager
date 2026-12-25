@@ -49,6 +49,7 @@ setup_env() {
     ui_menu()  { printf 'MENU %s\n%s\n' "$1" "$2" >>"$T/ui.log"; local a; a=$(_answer); [[ -n $a ]] || return 1; printf '%s' "$a"; }
     run_visible() { shift; "$@"; }
     clear() { :; }
+    _dp_docker_ok() { return 0; }          # Docker checks: tests source apps.sh again to use the real one
 }
 
 # _mkapp <name> <mode> <host> <port>  - writes an app.conf
@@ -825,6 +826,18 @@ test_host_check_reports_cloudflare_error() {
     assert_false refused _dp_host_free shop.example.com
     assert_contains "$(cat "$T/ui.log")" "Authentication error" "real reason"
     assert_not_contains "$(cat "$T/ui.log")" "not in a domain" "not the wrong reason"
+}
+
+test_add_app_needs_docker() {
+    source /src/lib/modules/47-deploy/apps.sh; docker_state() { echo none; }
+    ANSWERS=no dp_add_app; assert_eq 1 $? "stops"
+    assert_not_contains "$(cat "$T/ui.log")" "Short name for the app" "asked nothing"
+}
+test_add_app_old_compose() {
+    source /src/lib/modules/47-deploy/apps.sh; docker_need() { return 0; }
+    _docker_reply() { [[ $* == "compose version --short" ]] && echo 2.20.0; return 0; }
+    dp_add_app; assert_eq 1 $? "stops"
+    assert_contains "$(cat "$T/ui.log")" "update Docker: Updates" "how to fix"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
