@@ -97,7 +97,7 @@ dp_mask() {
     local env; env="$(dp_app_dir "$1")/.env"
     [[ -f $env ]] || { cat; return; }
     local aw=(awk)                                   # mawk reads ahead unless told not to
-    awk -W version 2>/dev/null | grep -qi mawk && aw=(awk -W interactive)
+    awk -W version </dev/null 2>/dev/null | grep -qi mawk && aw=(awk -W interactive)
     "${aw[@]}" 'NR == FNR {
             sub(/\r$/, ""); if ($0 ~ /^[ \t]*(#|$)/) next
             sub(/^[ \t]*export[ \t]+/, "")

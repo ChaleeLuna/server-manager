@@ -768,6 +768,11 @@ test_mask_streams_lines() {
     first=$( { echo a; sleep 3; echo b; } | dp_mask shop | { read -r l; echo "$l $(( SECONDS - t0 ))"; cat >/dev/null; } )
     assert_eq a "${first% *}" "line"; assert_true early test "${first#* }" -lt 2
 }
+test_mask_version_probe_leaves_input() {
+    mkdir -p "$DP_APPS_DIR/shop"; echo 'K=secretvalue' >"$DP_APPS_DIR/shop/.env"
+    awk() { if [[ $1 == -W ]]; then cat >/dev/null; return 1; fi; command awk "$@"; }   # an awk without -W
+    assert_eq "x=***" "$(echo x=secretvalue | dp_mask shop)" "log not swallowed"
+}
 test_override_db_skips_network_mode_services() {
     _app private shop; DP_NONET="sidecar"
     local y; y=$(dp_override_text web sidecar)
