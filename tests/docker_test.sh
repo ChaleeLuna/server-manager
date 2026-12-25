@@ -160,11 +160,11 @@ test_action_reports_docker_error() {
 # --- Task 4: disk usage and cleanup --------------------------------------------------------
 _df_reply() {
     _docker_reply() { case "$*" in
-        "system df --format {{json .}}") cat <<'J'
-{"Type":"Images","TotalCount":"5","Active":"2","Size":"1.2GB","Reclaimable":"800MB (66%)"}
-{"Type":"Containers","TotalCount":"3","Active":"1","Size":"12.5kB","Reclaimable":"0B (0%)"}
-{"Type":"Local Volumes","TotalCount":"2","Active":"1","Size":"512MB","Reclaimable":"100MB (19%)"}
-{"Type":"Build Cache","TotalCount":"40","Active":"0","Size":"3.1GB","Reclaimable":"3.1GB"}
+        "system df --format {{.Type}}|{{.TotalCount}}|{{.Active}}|{{.Size}}|{{.Reclaimable}}") cat <<'J'
+Images|5|2|1.2GB|800MB (66%)
+Containers|3|1|12.5kB|0B (0%)
+Local Volumes|2|1|512MB|100MB (19%)
+Build Cache|40|0|3.1GB|3.1GB
 J
         ;; esac; return 0; }
 }
@@ -239,6 +239,31 @@ test_help_lines_fit() {
     local t; t=$(sed -n '/^TEXT/,$p' "$T/ui.log" | sed 1d)
     assert_contains "$t" "never deletes" "volume promise"
     assert_eq "" "$(awk 'length > 64' <<<"$t")" "lines over 64"
+}
+
+# --- final review fixes -------------------------------------------------------------------
+_daemon_gone() { _docker_reply() { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock" >&2; return 1; }; }
+test_ports_daemon_down_is_not_good() {
+    _daemon_gone; local t; t=$(dk_ports_text)
+    assert_contains "$t" "Cannot connect to the Docker daemon" "error shown"; assert_not_contains "$t" "Good." "no false all-clear"
+}
+test_containers_daemon_down_is_not_empty() {
+    _daemon_gone; ANSWERS="" dk_containers
+    assert_contains "$(cat "$T/ui.log")" "Cannot connect to the Docker daemon" "error shown"
+    assert_not_contains "$(cat "$T/ui.log")" "No containers yet." "not empty"
+}
+test_disk_daemon_down_shows_error() {
+    _daemon_gone; assert_contains "$(dk_df_text)" "Cannot connect to the Docker daemon" "error shown"
+}
+test_stats_match_exact_name() {
+    _docker_reply() { case "$1" in
+        ps) printf 'web|running||\nshop-web|running||\n';;
+        stats) printf 'shop-web|9.00%%|99MiB / 1GiB\nweb|1.00%%|11MiB / 1GiB\n';; esac; return 0; }
+    assert_contains "$(grep $'^web\t' <<<"$(dk_container_items)")" "11MiB" "own numbers"
+}
+test_disk_usage_without_jq() {
+    _df_reply; jq() { return 127; }
+    assert_eq 4812012500 "$(dk_used_bytes)" "sum"; assert_contains "$(dk_df_text)" "Build cache" "table"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

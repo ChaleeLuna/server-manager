@@ -13,12 +13,13 @@ dk_to_bytes() {
         printf "%.0f\n", n * m }'
 }
 
-_dk_df_json() { docker system df --format '{{json .}}' 2>/dev/null; }
+# _dk_df  - "<type>|<count>|<in use>|<size>|<can be freed>" per kind (no jq needed)
+_dk_df() { docker system df --format '{{.Type}}|{{.TotalCount}}|{{.Active}}|{{.Size}}|{{.Reclaimable}}'; }
 
 # dk_used_bytes  - bytes Docker uses on disk (images, containers, volumes, build cache)
 dk_used_bytes() {
-    local s t=0
-    while IFS= read -r s; do [[ -n $s ]] && t=$(( t + $(dk_to_bytes "$s") )); done < <(_dk_df_json | jq -r '.Size' 2>/dev/null)
+    local ty n a s r t=0
+    while IFS='|' read -r ty n a s r; do [[ -n $s ]] && t=$(( t + $(dk_to_bytes "$s") )); done < <(_dk_df 2>/dev/null)
     echo "$t"
 }
 
@@ -27,15 +28,16 @@ _dk_free_kb() { df -Pk "$(_dk_root)" | awk 'NR == 2 {print $4}'; }
 
 # dk_df_text  - the Disk usage screen
 dk_df_text() {
-    local root; root=$(_dk_root)
+    local root df ty n a sz rc; root=$(_dk_root)
+    df=$(_dk_df 2>&1) || { echo "Could not ask Docker:"; echo "$df"; return; }
     echo "Docker data: $root   free: $(human_kb "$(_dk_free_kb)")"
     echo
     printf '%-12s %8s %9s %10s  %s\n' "" count "in use" size "can be freed"
-    _dk_df_json | jq -r '[.Type, .TotalCount, .Active, .Size, .Reclaimable] | @tsv' 2>/dev/null |
-        while IFS=$'\t' read -r ty n a sz rc; do
-            case $ty in Images) ty=Images ;; Containers) ty=Containers ;; "Local Volumes") ty=Volumes ;; "Build Cache") ty="Build cache" ;; esac
-            printf '%-12s %8s %9s %10s  %s\n' "$ty" "$n" "$a" "$sz" "$rc"
-        done
+    while IFS='|' read -r ty n a sz rc; do
+        [[ -n $ty ]] || continue
+        case $ty in Images) ty=Images ;; Containers) ty=Containers ;; "Local Volumes") ty=Volumes ;; "Build Cache") ty="Build cache" ;; esac
+        printf '%-12s %8s %9s %10s  %s\n' "$ty" "$n" "$a" "$sz" "$rc"
+    done <<<"$df"
     echo
     echo "Volumes hold data (databases, uploads) - this tool never deletes them."
     local v; v=$(docker volume ls -qf dangling=true 2>/dev/null)

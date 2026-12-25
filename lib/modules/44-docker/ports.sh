@@ -5,10 +5,11 @@
 # =============================================================================
 
 # dk_open_ports  - "<container>\t<host ip>:<port> -> <container port>" per port bound
-# outside 127.0.0.1 / ::1
+# outside 127.0.0.1 / ::1; 1 + the docker error when Docker does not answer
 dk_open_ports() {
-    local n ports e host
-    docker ps --format '{{.Names}}|{{.Ports}}' 2>/dev/null | while IFS='|' read -r n ports; do
+    local n ports e host list
+    list=$(docker ps --format '{{.Names}}|{{.Ports}}' 2>&1) || { echo "$list"; return 1; }
+    while IFS='|' read -r n ports; do
         [[ -n $ports ]] || continue
         while IFS= read -r e; do
             [[ $e == *"->"* ]] || continue
@@ -16,12 +17,12 @@ dk_open_ports() {
             case ${host%:*} in 127.0.0.1|"[::1]"|::1) continue ;; esac
             printf '%s\t%s -> %s\n' "$n" "$host" "${e#*->}"
         done < <(sed 's/, /\n/g' <<<"$ports")
-    done
+    done <<<"$list"
 }
 
 # dk_ports_text  - the Open ports screen
 dk_ports_text() {
-    local o; o=$(dk_open_ports)
+    local o; o=$(dk_open_ports) || { echo "Could not ask Docker:"; echo "$o"; return; }
     if [[ -z $o ]]; then echo "No container is reachable from outside. Good."; return; fi
     echo "Docker opens these ports itself - ufw does not block them."
     echo "Anyone who can reach this server can reach them:"

@@ -32,11 +32,12 @@ _dk_host_ports() {
     echo "${p:--}"
 }
 
-# dk_container_items  - one container per line: "<name>\t<state> · <cpu> <ram> · <ports> · <owner>",
+# dk_container_items  - (1 + the docker error when Docker does not answer) one container per line: "<name>\t<state> · <cpu> <ram> · <ports> · <owner>",
 # running first, then by name
 dk_container_items() {
     local list stats n st ports proj cpu mem own line
-    list=$(docker ps -a --format '{{.Names}}|{{.State}}|{{.Ports}}|{{.Label "com.docker.compose.project"}}' 2>/dev/null)
+    list=$(docker ps -a --format '{{.Names}}|{{.State}}|{{.Ports}}|{{.Label "com.docker.compose.project"}}' 2>&1) ||
+        { echo "$list"; return 1; }                # the docker error, for the caller to show
     [[ -n $list ]] || return 0
     grep -q '|running|' <<<"$list" &&
         stats=$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}' 2>/dev/null)
@@ -44,7 +45,7 @@ dk_container_items() {
         [[ -n $n ]] || continue
         cpu=- mem=-
         if [[ $st == running ]]; then
-            IFS='|' read -r _ cpu mem < <(grep -F "$n|" <<<"$stats" | head -n1)
+            IFS='|' read -r _ cpu mem < <(awk -F'|' -v n="$n" '$1 == n {print; exit}' <<<"$stats")
             cpu=${cpu:--}; mem=${mem%% /*}; mem=${mem:--}
         fi
         own=$(dk_owner "$n" "$proj")
@@ -55,10 +56,12 @@ dk_container_items() {
 
 # dk_containers  - picker, then the container's own menu
 dk_containers() {
-    local items=() n line c
+    local items=() n line c out
     while :; do
         items=()
-        while IFS=$'\t' read -r n line; do [[ -n $n ]] && items+=("$n" "$line"); done < <(dk_container_items)
+        out=$(dk_container_items) || { ui_msg "Containers" "Could not ask Docker:
+$out"; return; }
+        while IFS=$'\t' read -r n line; do [[ -n $n ]] && items+=("$n" "$line"); done <<<"$out"
         (( ${#items[@]} )) || { ui_msg "Containers" "No containers yet."; return; }
         c=$(ui_menu "Containers" "$(( ${#items[@]} / 2 )) container(s) - pick one" "${items[@]}") || return
         dk_container_menu "$c"
