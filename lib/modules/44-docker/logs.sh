@@ -16,11 +16,23 @@ _dk_daemon_json() {
     printf '%s\n' "$j"
 }
 
-# dk_log_state  - "unlimited" or "<size> x <files>"
+# dk_log_driver  - the log driver daemon.json sets ("json-file" when none)
+dk_log_driver() {
+    local j; j=$(_dk_daemon_json 2>/dev/null) || { echo json-file; return; }
+    jq -r '."log-driver" // "json-file"' <<<"$j" 2>/dev/null || echo json-file
+}
+
+# dk_log_state  - "unlimited", "<size> x <files>" or "<driver> driver"
 dk_log_state() {
-    local j s f
+    local j s f d
     j=$(_dk_daemon_json 2>/dev/null) || { echo unlimited; return; }
-    read -r s f < <(jq -r 'if (."log-driver" // "json-file") == "json-file" and ."log-opts"."max-size"
+    d=$(jq -r '."log-driver" // "json-file"' <<<"$j" 2>/dev/null)
+    case ${d:-json-file} in
+        json-file) ;;
+        local) echo "local driver (has its own limit)"; return ;;
+        *) echo "$d driver"; return ;;
+    esac
+    read -r s f < <(jq -r 'if ."log-opts"."max-size"
                            then "\(."log-opts"."max-size") \(."log-opts"."max-file" // "1")" else "" end' <<<"$j" 2>/dev/null)
     if [[ -n $s ]]; then echo "$s x $f"; else echo unlimited; fi
 }
@@ -32,29 +44,62 @@ _dk_wait_ready() {
     docker_ready
 }
 
+# _dk_put_back  - the old daemon.json back (or none, when there was none)
+_dk_put_back() {
+    if [[ -e $DK_DAEMON_JSON.bak ]]; then cp -p "$DK_DAEMON_JSON.bak" "$DK_DAEMON_JSON"; else rm -f "$DK_DAEMON_JSON"; fi
+}
+
 # dk_log_set <size> <files>  - 0 when set and Docker runs again; else 1 + DK_REASON
 dk_log_set() {
-    local size=$1 files=$2 j new tmp
+    local size=$1 files=$2 j new tmp had=0
     DK_REASON=""
     [[ $size =~ ^[1-9][0-9]*[kmg]$ ]] || { DK_REASON="size must look like 10m (k, m or g)"; return 1; }
     [[ $files =~ ^[0-9]+$ ]] && (( files >= 1 && files <= 20 )) || { DK_REASON="files must be 1-20"; return 1; }
+    systemctl cat docker.service >/dev/null 2>&1 ||
+        { DK_REASON="no docker.service on this server (Docker not run by systemd) - not changed"; return 1; }
     dp_need_jq || { DK_REASON="jq could not be installed"; return 1; }
     j=$(_dk_daemon_json) || { DK_REASON="$DK_DAEMON_JSON is not valid JSON - not changed. Fix it by hand first."; return 1; }
+    # another driver's options mean nothing to json-file (and stop Docker from starting): drop them
     new=$(jq --arg s "$size" --arg f "$files" \
-        '."log-driver" = "json-file" | ."log-opts" = ((."log-opts" // {}) + {"max-size": $s, "max-file": $f})' <<<"$j") ||
+        'if (."log-driver" // "json-file") == "json-file"
+         then ."log-opts" = ((."log-opts" // {}) + {"max-size": $s, "max-file": $f})
+         else ."log-opts" = {"max-size": $s, "max-file": $f} end | ."log-driver" = "json-file"' <<<"$j") ||
         { DK_REASON="could not build the new settings"; return 1; }
-    mkdir -p "$(dirname "$DK_DAEMON_JSON")"
-    [[ -e $DK_DAEMON_JSON ]] && cp -p "$DK_DAEMON_JSON" "$DK_DAEMON_JSON.bak"
-    tmp=$(mktemp "$DK_DAEMON_JSON.XXXXXX") || { DK_REASON="could not write $DK_DAEMON_JSON"; return 1; }
-    printf '%s\n' "$new" >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$DK_DAEMON_JSON"
-    systemctl restart docker >/dev/null 2>&1
+    mkdir -p "$(dirname "$DK_DAEMON_JSON")" || { DK_REASON="could not write $DK_DAEMON_JSON - not changed"; return 1; }
+    if [[ -e $DK_DAEMON_JSON ]]; then
+        had=1
+        cp -p "$DK_DAEMON_JSON" "$DK_DAEMON_JSON.bak" ||
+            { DK_REASON="could not make a backup of $DK_DAEMON_JSON (disk full?) - not changed"; return 1; }
+    else
+        rm -f "$DK_DAEMON_JSON.bak"
+    fi
+    tmp=$(mktemp "$DK_DAEMON_JSON.XXXXXX") || { DK_REASON="could not write $DK_DAEMON_JSON (disk full?) - not changed"; return 1; }
+    if ! { printf '%s\n' "$new" >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$DK_DAEMON_JSON"; }; then
+        rm -f "$tmp"
+        DK_REASON="could not write $DK_DAEMON_JSON (disk full?) - not changed"; return 1
+    fi
+    if ! systemctl restart docker >/dev/null 2>&1; then
+        _dk_put_back
+        systemctl reset-failed docker.service docker.socket >/dev/null 2>&1
+        systemctl restart docker >/dev/null 2>&1
+        log "FAIL docker log limit $size x $files - restart failed, old daemon.json put back"
+        DK_REASON="could not restart Docker, so the old daemon.json was put back. See why: journalctl -u docker -n 50"
+        _dk_wait_ready || DK_REASON+=" Docker is STILL DOWN. Start it: systemctl start docker"
+        return 1
+    fi
     if _dk_wait_ready; then log "OK   docker log limit $size x $files"; return 0; fi
-    # Docker did not come back with the new file: put the old one back
-    if [[ -e $DK_DAEMON_JSON.bak ]]; then cp -p "$DK_DAEMON_JSON.bak" "$DK_DAEMON_JSON"; else rm -f "$DK_DAEMON_JSON"; fi
+    # Docker did not come back with the new file: put the old one back. The failed starts
+    # count toward systemd's start limit, so clear it or the next restart is refused.
+    _dk_put_back
+    systemctl reset-failed docker.service docker.socket >/dev/null 2>&1
     systemctl restart docker >/dev/null 2>&1
-    _dk_wait_ready
-    log "FAIL docker log limit $size x $files - old daemon.json put back"
-    DK_REASON="Docker did not start with the new setting, so the old daemon.json was put back. See why: journalctl -u docker -n 50"
+    if _dk_wait_ready; then
+        log "FAIL docker log limit $size x $files - old daemon.json put back"
+        DK_REASON="Docker did not start with the new setting, so the old daemon.json was put back. See why: journalctl -u docker -n 50"
+    else
+        log "FAIL docker log limit $size x $files - old daemon.json put back, Docker still down"
+        DK_REASON="Docker did not start with the new setting. The old daemon.json was put back, but Docker is STILL DOWN. Start it: systemctl start docker; see why: journalctl -u docker -n 50"
+    fi
     return 1
 }
 
@@ -67,13 +112,14 @@ dk_no_comeback() {
         while IFS='|' read -r n p; do [[ ${p:-no} == no ]] && echo "${n#/}"; done
 }
 
-# dk_unlimited  - running containers whose log has no size limit
+# dk_unlimited  - running json-file containers whose log has no size limit (other drivers keep
+# their logs elsewhere and are left out)
 dk_unlimited() {
-    local ids n c
+    local ids n t c
     ids=$(docker ps -q 2>/dev/null); [[ -n $ids ]] || return 0
     # shellcheck disable=SC2086
-    docker inspect -f '{{.Name}}|{{.HostConfig.LogConfig.Config}}' $ids 2>/dev/null |
-        while IFS='|' read -r n c; do [[ $c == *max-size* ]] || echo "${n#/}"; done
+    docker inspect -f '{{.Name}}|{{.HostConfig.LogConfig.Type}}|{{.HostConfig.LogConfig.Config}}' $ids 2>/dev/null |
+        while IFS='|' read -r n t c; do [[ $t == json-file && $c != *max-size* ]] && echo "${n#/}"; done; return 0
 }
 
 # dk_recreate_ours  - recreates Database, Deploy apps (current release) and cloudflared so
@@ -109,7 +155,7 @@ _dk_after_text() {
 }
 
 dk_logs_menu() {
-    local c size files nc
+    local c size files nc drv
     while :; do
         c=$(UI_NOTAGS=1 ui_menu "Log limits" "Now: $(dk_log_state). Without a limit a container's log grows until the disk is full." \
             set   "Set limit - size per file and number of files" \
@@ -120,7 +166,9 @@ dk_logs_menu() {
                 size=$(ui_input "Log limits" "Size of one log file (k, m or g), e.g. 10m:" 10m) || continue
                 files=$(ui_input "Log limits" "How many log files to keep per container (1-20):" 3) || continue
                 nc=$(dk_no_comeback | paste -sd' ' -)
-                ui_yesno "Log limits" "Docker restarts now; containers stop for a few seconds.${nc:+
+                drv=$(dk_log_driver); [[ $drv == json-file ]] && drv=""
+                ui_yesno "Log limits" "Docker restarts now; containers stop for a few seconds.${drv:+
+This changes the log driver from $drv to json-file.}${nc:+
 These do NOT start again by themselves: $nc}
 Continue?" || continue
                 ui_info "Log limits" "Restarting Docker..."

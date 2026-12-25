@@ -347,7 +347,7 @@ test_set_refuses_invalid_json() {
     echo '{bad' >"$DK_DAEMON_JSON"
     assert_false refused dk_log_set 10m 3
     assert_eq '{bad' "$(cat "$DK_DAEMON_JSON")" "unchanged"; assert_contains "$DK_REASON" "not valid JSON" "reason"
-    assert_false "no restart" test -s "$T/systemctl.log"
+    assert_false "no restart" grep -q restart "$T/systemctl.log"
 }
 test_set_rejects_bad_values() {
     assert_false size dk_log_set 10x 3; assert_false zero dk_log_set 10m 0; assert_false many dk_log_set 10m 21
@@ -358,7 +358,7 @@ test_set_restores_when_docker_fails() {
     _docker_reply() { [[ $1 == info ]] && return 1; return 0; }
     assert_false fails dk_log_set 10m 3
     assert_eq '{"data-root":"/x"}' "$(cat "$DK_DAEMON_JSON")" "restored"
-    assert_eq 2 "$(grep -c 'restart docker' "$T/systemctl.log")" "restarted twice"
+    assert_eq 2 "$(grep -c '^systemctl restart docker' "$T/systemctl.log")" "restarted twice"
     assert_contains "$DK_REASON" "journalctl -u docker -n 50" "where to look"
 }
 test_no_comeback_lists_policy_no() {
@@ -368,7 +368,7 @@ test_no_comeback_lists_policy_no() {
 
 # --- log limits: Task 2 ----------------------------------------------------------------------
 test_unlimited_lists_no_max_size() {
-    _docker_reply() { case "$1" in ps) printf 'id1\nid2\n';; inspect) printf '/a|map[]\n/b|map[max-file:3 max-size:10m]\n';; esac; return 0; }
+    _docker_reply() { case "$1" in ps) printf 'id1\nid2\n';; inspect) printf '/a|json-file|map[]\n/b|json-file|map[max-file:3 max-size:10m]\n';; esac; return 0; }
     assert_eq a "$(dk_unlimited)" "only a"
 }
 test_recreate_nothing_says_so() {
@@ -423,6 +423,72 @@ test_biglogs_off_by_default() {
 }
 test_help_mentions_log_limits() {
     dk_help; assert_contains "$(cat "$T/ui.log")" "Log limits" "help"
+}
+
+# --- log limits: review fixes ----------------------------------------------------------------
+test_rollback_resets_systemd_limit_first() {
+    echo '{"data-root":"/x"}' >"$DK_DAEMON_JSON"
+    _docker_reply() { [[ $1 == info ]] && return 1; return 0; }
+    dk_log_set 10m 3
+    local l; l=$(cat "$T/systemctl.log")
+    assert_contains "$l" "reset-failed docker.service docker.socket" "start limit cleared"
+    assert_eq "restart docker" "$(grep -A1 'reset-failed' <<<"$l" | sed -n 2p | sed 's/^systemctl //')" "then restart"
+}
+test_rollback_says_when_docker_stays_down() {
+    echo '{}' >"$DK_DAEMON_JSON"
+    _docker_reply() { [[ $1 == info ]] && return 1; return 0; }
+    dk_log_set 10m 3; assert_contains "$DK_REASON" "Docker is STILL DOWN" "said"
+}
+test_rollback_ok_when_docker_returns() {
+    echo '{}' >"$DK_DAEMON_JSON"
+    _docker_reply() { [[ $1 == info ]] && (( $(grep -c 'restart docker' "$T/systemctl.log") < 2 )) && return 1; return 0; }
+    dk_log_set 10m 3
+    assert_not_contains "$DK_REASON" "STILL DOWN" "running again"; assert_contains "$DK_REASON" "put back" "rolled back"
+}
+test_write_failure_stops_before_restart() {
+    echo '{}' >"$DK_DAEMON_JSON"
+    mv() { return 1; }
+    assert_false fails dk_log_set 10m 3
+    assert_contains "$DK_REASON" "could not write" "reason"
+    assert_false "no restart" grep -q restart "$T/systemctl.log"
+    assert_eq "" "$(ls "$T" | grep 'daemon\.json\.' | grep -v '\.bak$')" "no temp file left"
+}
+test_backup_failure_stops() {
+    echo '{}' >"$DK_DAEMON_JSON"
+    cp() { return 1; }
+    assert_false fails dk_log_set 10m 3; assert_contains "$DK_REASON" "backup" "reason"
+}
+test_restart_failure_puts_file_back() {
+    echo '{"a":1}' >"$DK_DAEMON_JSON"
+    _systemctl_reply() { [[ $1 == restart ]] && return 1; return 0; }
+    assert_false fails dk_log_set 10m 3
+    assert_eq '{"a":1}' "$(cat "$DK_DAEMON_JSON")" "put back"; assert_contains "$DK_REASON" "could not restart Docker" "reason"
+}
+test_no_docker_unit_refuses() {
+    _systemctl_reply() { [[ $1 == cat ]] && return 1; return 0; }
+    assert_false refused dk_log_set 10m 3
+    assert_false "nothing written" test -e "$DK_DAEMON_JSON"; assert_contains "$DK_REASON" "docker.service" "reason"
+}
+test_state_names_other_driver() {
+    echo '{"log-driver":"local"}' >"$DK_DAEMON_JSON"
+    assert_eq "local driver (has its own limit)" "$(dk_log_state)" "local"
+    echo '{"log-driver":"journald"}' >"$DK_DAEMON_JSON"
+    assert_eq "journald driver" "$(dk_log_state)" "journald"
+}
+test_switching_driver_drops_its_options() {
+    echo '{"log-driver":"syslog","log-opts":{"syslog-address":"udp://1.2.3.4:514"}}' >"$DK_DAEMON_JSON"
+    dk_log_set 10m 3
+    assert_eq null "$(jq -r '.["log-opts"]["syslog-address"]' "$DK_DAEMON_JSON")" "dropped"
+    assert_eq json-file "$(jq -r '.["log-driver"]' "$DK_DAEMON_JSON")" "driver"
+}
+test_set_confirm_names_driver_change() {
+    echo '{"log-driver":"journald"}' >"$DK_DAEMON_JSON"; dk_no_comeback() { :; }
+    ANSWERS=$'set\n\n\nno' dk_logs_menu
+    assert_contains "$(cat "$T/ui.log")" "changes the log driver from journald to json-file" "warned"
+}
+test_unlimited_ignores_other_drivers() {
+    _docker_reply() { case "$1" in ps) printf 'id1\nid2\nid3\n';; inspect) printf '/a|json-file|map[]\n/b|local|map[]\n/c|json-file|map[max-size:10m]\n';; esac; return 0; }
+    assert_eq a "$(dk_unlimited)" "only json-file without max-size"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
