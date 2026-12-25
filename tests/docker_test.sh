@@ -365,4 +365,31 @@ test_no_comeback_lists_policy_no() {
     assert_eq a "$(dk_no_comeback)" "only policy no"
 }
 
+# --- log limits: Task 2 ----------------------------------------------------------------------
+test_unlimited_lists_no_max_size() {
+    _docker_reply() { case "$1" in ps) printf 'id1\nid2\n';; inspect) printf '/a|map[]\n/b|map[max-file:3 max-size:10m]\n';; esac; return 0; }
+    assert_eq a "$(dk_unlimited)" "only a"
+}
+test_recreate_nothing_says_so() {
+    assert_contains "$(dk_recreate_ours)" "Nothing to recreate" "said"
+}
+test_recreate_app_uses_current_release() {
+    _mkapp shop; mkdir -p "$DP_SRV/shop/releases/20260101-000000-1111111"
+    ln -sfn "$DP_SRV/shop/releases/20260101-000000-1111111" "$DP_SRV/shop/current"
+    dk_recreate_ours >/dev/null
+    assert_contains "$(cat "$T/docker.log")" "-p sm-shop" "project"
+    assert_contains "$(cat "$T/docker.log")" "up -d --force-recreate" "recreated"
+}
+test_menu_set_flow() {
+    dk_no_comeback() { echo a; }
+    ANSWERS=$'set\n20m\n5\nyes' dk_logs_menu
+    assert_contains "$(cat "$T/ui.log")" "do NOT start again by themselves: a" "warned"
+    assert_contains "$(cat "$T/ui.log")" "only to containers created from now on" "after text"
+    assert_eq 20m "$(jq -r '.["log-opts"]["max-size"]' "$DK_DAEMON_JSON")" "set"
+}
+test_menu_item_shows_state() {
+    ANSWERS="" dk_menu
+    assert_contains "$(cat "$T/menu.args")" "Log limits - cap each container's log (now: unlimited)" "item"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

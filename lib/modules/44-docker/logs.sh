@@ -66,3 +66,74 @@ dk_no_comeback() {
     docker inspect -f '{{.Name}}|{{.HostConfig.RestartPolicy.Name}}' $ids 2>/dev/null |
         while IFS='|' read -r n p; do [[ ${p:-no} == no ]] && echo "${n#/}"; done
 }
+
+# dk_unlimited  - running containers whose log has no size limit
+dk_unlimited() {
+    local ids n c
+    ids=$(docker ps -q 2>/dev/null); [[ -n $ids ]] || return 0
+    # shellcheck disable=SC2086
+    docker inspect -f '{{.Name}}|{{.HostConfig.LogConfig.Config}}' $ids 2>/dev/null |
+        while IFS='|' read -r n c; do [[ $c == *max-size* ]] || echo "${n#/}"; done
+}
+
+# dk_recreate_ours  - recreates Database, Deploy apps (current release) and cloudflared so
+# they pick up the log limit; one "ok"/"FAILED" line each
+dk_recreate_ours() {
+    local out a
+    out=$(
+        if db_installed; then
+            if db_compose up -d --force-recreate >/dev/null 2>&1 && db_wait_healthy; then echo "ok      Database"
+            else echo "FAILED  Database - see: docker logs $DB_CT"; fi
+        fi
+        for a in $(dp_list_apps); do
+            ( dp_app_load "$a" || exit 0
+              cur=$(dp_current); [[ -n $cur ]] || exit 0
+              if dp_compose "$(dp_rel_dir)/$cur" up -d --force-recreate --remove-orphans >/dev/null 2>&1; then echo "ok      Deploy: $a"
+              else echo "FAILED  Deploy: $a - see: Deploy > Logs"; fi )
+        done
+        if dp_cf_ready 2>/dev/null && [[ -f $DP_CFD_DIR/compose.yml ]]; then
+            if dp_cfd_compose up -d --force-recreate >/dev/null 2>&1; then echo "ok      Cloudflare tunnel"
+            else echo "FAILED  Cloudflare tunnel - see: docker logs $DP_CFD_CT"; fi
+        fi
+    )
+    if [[ -z $out ]]; then echo "Nothing to recreate - this tool runs no containers on this server yet."
+    else echo "$out"; log "docker: recreated this tool's containers for the log limit"; fi
+}
+
+_dk_after_text() {
+    local u; u=$(dk_unlimited)
+    echo "Limit set: $(dk_log_state)."
+    echo
+    echo "New limits apply only to containers created from now on. Deploy apps get it on their next deploy; the others with: Docker > Log limits > Apply now, or by recreating them."
+    if [[ -n $u ]]; then echo; echo "Still without a limit:"; sed 's/^/  /' <<<"$u"; fi
+}
+
+dk_logs_menu() {
+    local c size files nc
+    while :; do
+        c=$(UI_NOTAGS=1 ui_menu "Log limits" "Now: $(dk_log_state). Without a limit a container's log grows until the disk is full." \
+            set   "Set limit - size per file and number of files" \
+            list  "Containers without a limit (only shows)" \
+            apply "Apply now - recreate this tool's containers") || return
+        case $c in
+            set)
+                size=$(ui_input "Log limits" "Size of one log file (k, m or g), e.g. 10m:" 10m) || continue
+                files=$(ui_input "Log limits" "How many log files to keep per container (1-20):" 3) || continue
+                nc=$(dk_no_comeback | paste -sd' ' -)
+                ui_yesno "Log limits" "Docker restarts now; containers stop for a few seconds.${nc:+
+These do NOT start again by themselves: $nc}
+Continue?" || continue
+                ui_info "Log limits" "Restarting Docker..."
+                if dk_log_set "$size" "$files"; then _dk_after_text | ui_text "Log limits"
+                else ui_msg "Log limits" "Not set: $DK_REASON"; fi ;;
+            list)
+                { local u; u=$(dk_unlimited)
+                  if [[ -n $u ]]; then echo "Running containers without a log limit:"; sed 's/^/  /' <<<"$u"
+                  else echo "Every running container has a log limit."; fi; } | ui_text "Log limits" ;;
+            apply)
+                ui_yesno "Log limits" "Recreate Database, Deploy apps and the Cloudflare tunnel now? Each stops for a few seconds." || continue
+                ui_info "Log limits" "Recreating..."
+                dk_recreate_ours | ui_text "Log limits" ;;
+        esac
+    done
+}

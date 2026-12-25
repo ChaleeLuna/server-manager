@@ -47,6 +47,7 @@ dk_menu() {
             containers "Containers - list, start/stop/restart, logs, shell" \
             disk       "Disk usage - images, build cache, volumes; free space" \
             ports      "Open ports - containers reachable from outside" \
+            logs       "Log limits - cap each container's log (now: $(dk_log_state))" \
             install    "Install - Docker Engine + compose plugin" \
             help       "Help - what each part does") || return
         case $c in
@@ -55,6 +56,7 @@ dk_menu() {
             containers) _dk_blocked "$st" || dk_containers ;;
             disk)       _dk_blocked "$st" || dk_disk_menu ;;
             ports)      _dk_blocked "$st" || dk_ports_text | ui_text "Open ports" ;;
+            logs)       _dk_blocked "$st" || dk_logs_menu ;;
             install)    if [[ $st == ready ]]; then ui_msg "Docker" "Docker is ready: $(docker --version 2>/dev/null)"
                         else docker_install "Docker" "Docker > Install"; fi ;;
             help)       dk_help ;;
