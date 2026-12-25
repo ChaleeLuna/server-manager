@@ -286,7 +286,7 @@ test_checklist_shows_what_each_frees() {
     assert_contains "$a" "Old builds - <none> images, about 300 MB" "dangling size"
     assert_contains "$a" "Build cache - 3.1 GB, next build is slower" "cache size"
     assert_contains "$a" "All unused images - 800 MB, pulled again when needed" "images size"
-    assert_contains "$a" "Stopped containers - 2 (not this tool's apps, db, tunnel)" "count"
+    assert_contains "$a" "Stopped containers - 2 (never this tool's own)" "count"
 }
 test_unused_volumes_show_size() {
     _df_reply_v

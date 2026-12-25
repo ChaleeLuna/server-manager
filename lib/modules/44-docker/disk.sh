@@ -92,7 +92,7 @@ dk_cleanup_menu() {
     imgs=$(_dk_human "$(_dk_reclaim Images)")
     sel=$(UI_NOTAGS=1 ui_checklist "Docker disk" "Free on the Docker disk: $(human_kb "$(_dk_free_kb)")
 Volumes are never deleted. Enter = clean." \
-        stopped   "Stopped containers - $nstop (not this tool's apps, db, tunnel)" ON \
+        stopped   "Stopped containers - $nstop (never this tool's own)" ON \
         dangling  "Old builds - <none> images, about $dang" ON \
         cache     "Build cache - $cache, next build is slower" ON \
         allimages "All unused images - $imgs, pulled again when needed" OFF) || return
