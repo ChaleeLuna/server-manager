@@ -236,5 +236,8 @@ test_notags_database() {
 test_notags_deploy() {
     assert_notags /src/lib/modules/47-deploy/menu.sh "Deploy" "Apps" "Logs" "Cloudflare" "Tailscale"
 }
+test_notags_docker() {
+    assert_notags /src/lib/modules/44-docker/menu.sh "Docker"
+}
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

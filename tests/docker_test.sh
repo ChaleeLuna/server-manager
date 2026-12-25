@@ -80,4 +80,22 @@ test_need_none_offers_install() {
     assert_false "no download" test -s "$T/curl.log"
 }
 
+# --- Task 2: menu and header ----------------------------------------------------------------
+test_header_not_installed() {
+    _no_docker
+    assert_contains "$(dk_header none)" "Docker is not installed." "header"
+    ANSWERS=$'containers\n' dk_menu
+    assert_contains "$(cat "$T/ui.log")" "Install Docker first: Docker > Install." "blocked"
+}
+test_header_stopped_offers_start() {
+    _docker_reply() { [[ $1 == info ]] && return 1; return 0; }
+    ANSWERS=$'start\n' dk_menu
+    assert_contains "$(cat "$T/ui.log")" "not running" "says so"
+    assert_contains "$(cat "$T/systemctl.log")" "enable --now docker" "started"
+}
+test_header_counts() {
+    _docker_reply() { [[ $1 == ps ]] && printf 'running\nrunning\nexited\n'; return 0; }
+    assert_contains "$(dk_header ready)" "2 running · 1 stopped" "counts"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
