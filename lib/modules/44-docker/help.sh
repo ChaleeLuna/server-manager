@@ -27,6 +27,13 @@ Open ports
   them. Bind them to 127.0.0.1, or put the app online with
   Deploy (Cloudflare / Tailscale) instead.
 
+Log limits
+  Caps every container's log (default 10 MB x 3 files) in
+  /etc/docker/daemon.json. Docker restarts once; only
+  containers created afterwards get the limit - Apply now
+  recreates this tool's own. Disk usage can also empty logs
+  over 100 MB (that log history is lost).
+
 Install
   Docker Engine and the compose plugin, from Docker's official
   script (https://get.docker.com). If it fails, the reason is

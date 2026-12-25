@@ -43,6 +43,24 @@ _dk_dangling_bytes() {
     echo "$t"
 }
 
+DK_BIGLOG_MB=${DK_BIGLOG_MB:-100}            # "big" container log, in MB
+
+# dk_log_files  - "<container>|<log file>|<bytes>" for every container that has a log file
+dk_log_files() {
+    local ids n p
+    ids=$(docker ps -aq 2>/dev/null); [[ -n $ids ]] || return 0
+    # shellcheck disable=SC2086
+    docker inspect -f '{{.Name}}|{{.LogPath}}' $ids 2>/dev/null | while IFS='|' read -r n p; do
+        [[ -n $p && -f $p ]] || continue
+        echo "${n#/}|$p|$(stat -c %s "$p" 2>/dev/null || echo 0)"
+    done
+}
+
+# dk_big_logs  - the dk_log_files lines over DK_BIGLOG_MB MB
+dk_big_logs() { dk_log_files | awk -F'|' -v m="$DK_BIGLOG_MB" '$3 > m * 1000000'; }
+
+_dk_sum3() { awk -F'|' '{s += $3} END {printf "%.0f\n", s}'; }
+
 _dk_root() { local d; d=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null); [[ -d $d ]] && echo "$d" || echo /; }
 _dk_free_kb() { df -Pk "$(_dk_root)" | awk 'NR == 2 {print $4}'; }
 
@@ -58,6 +76,7 @@ dk_df_text() {
         case $ty in Images) ty=Images ;; Containers) ty=Containers ;; "Local Volumes") ty=Volumes ;; "Build Cache") ty="Build cache" ;; esac
         printf '%-12s %8s %9s %10s  %s\n' "$ty" "$n" "$a" "$sz" "$rc"
     done <<<"$df"
+    printf '%-12s %8s %9s %10s\n' "Container logs" "" "" "$(_dk_human "$(dk_log_files | _dk_sum3)")"
     echo
     echo "Volumes hold data (databases, uploads) - this tool never deletes them."
     local v; v=$(docker system df -v --format '{{range .Volumes}}{{.Name}}|{{.Links}}|{{.Size}}{{println}}{{end}}' 2>/dev/null |
@@ -84,18 +103,20 @@ dk_clean_safe() {
 }
 
 dk_cleanup_menu() {
-    local sel before after s nstop dang cache imgs
+    local sel before after s nstop dang cache imgs big nbig
     ui_info "Docker disk" "Measuring what can be freed..."
     nstop=$(dk_removable_stopped | grep -c .)
     dang=$(_dk_human "$(_dk_dangling_bytes)")
     cache=$(_dk_human "$(_dk_reclaim "Build Cache")")
     imgs=$(_dk_human "$(_dk_reclaim Images)")
+    big=$(dk_big_logs); nbig=$(grep -c . <<<"$big")
     sel=$(UI_NOTAGS=1 ui_checklist "Docker disk" "Free on the Docker disk: $(human_kb "$(_dk_free_kb)")
 Volumes are never deleted. Enter = clean." \
         stopped   "Stopped containers - $nstop (never this tool's own)" ON \
         dangling  "Old builds - <none> images, about $dang" ON \
         cache     "Build cache - $cache, next build is slower" ON \
-        allimages "All unused images - $imgs, pulled again when needed" OFF) || return
+        allimages "All unused images - $imgs, pulled again when needed" OFF \
+        biglogs   "Big logs - $nbig over 100 MB, $(_dk_human "$(_dk_sum3 <<<"$big")"); log history is lost" OFF) || return
     [[ -n $sel ]] || return
     before=$(_dk_free_kb)
     [[ $UI != plain ]] && clear
@@ -107,6 +128,8 @@ Volumes are never deleted. Enter = clean." \
             dangling)  echo "--- old builds"; docker image prune -f ;;
             cache)     echo "--- build cache"; docker builder prune -f ;;
             allimages) echo "--- all unused images"; docker image prune -a -f ;;
+            biglogs)   echo "--- big container logs"
+                       dk_big_logs | while IFS='|' read -r n p _; do truncate -s 0 "$p" && echo "emptied the log of $n"; done ;;
         esac
         log "OK   docker cleanup $s"
     done

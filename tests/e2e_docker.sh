@@ -37,6 +37,10 @@ check "header has size"            grep -q ' used$' <<<"$(dk_header ready)"
 check "df sizes are numbers"       bash -c '[[ $1 =~ ^[0-9]+$ ]] && (( $1 > 0 ))' _ "$(dk_used_bytes)"
 check "stopped one is removable"   grep -qx smtest-stopped <<<"$(dk_removable_stopped)"
 check "df text"                    grep -q "Build cache" <<<"$(dk_df_text)"
+check "log state readable"         bash -c '[[ -n $1 ]]' _ "$(dk_log_state)"
+lp=$(docker inspect -f '{{.LogPath}}' smtest-web)
+if [[ -f $lp ]]; then check "log file of smtest-web" grep -q "^smtest-web|/" <<<"$(dk_log_files)"
+else check "log files: path not visible here (Docker Desktop VM) - skipped safely" dk_log_files; fi
 docker volume create smtest-vol >/dev/null
 check "unused volume listed"       grep -q "^  smtest-vol  " <<<"$(dk_df_text)"
 check "reclaim is a number"        bash -c '[[ $1 =~ ^[0-9]+$ ]]' _ "$(_dk_reclaim Images)"

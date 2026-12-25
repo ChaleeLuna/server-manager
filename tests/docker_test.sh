@@ -20,6 +20,7 @@ setup_env() {
     DB_DIR=$CONF_DIR/postgres DB_COMPOSE=$DB_DIR/compose.yml
     DP_APPS_DIR=$CONF_DIR/apps DP_SRV=$T/srv DP_RUNNER_DIR=$T/runner
     DK_DAEMON_JSON=$T/daemon.json DK_WAIT=1
+    DK_BIGLOG_MB=100
     touch "$T/all.log" "$T/tg.log" "$T/ui.log"
 
     # stubs ------------------------------------------------------------------------
@@ -390,6 +391,38 @@ test_menu_set_flow() {
 test_menu_item_shows_state() {
     ANSWERS="" dk_menu
     assert_contains "$(cat "$T/menu.args")" "Log limits - cap each container's log (now: unlimited)" "item"
+}
+
+# --- log limits: Task 3 ----------------------------------------------------------------------
+_logfile_reply() {
+    printf 'hello' >"$T/a.log"; LOGF=$T/a.log
+    _docker_reply() { case "$1" in ps) printf 'id1\nid2\n';; inspect) printf '/a|%s\n/b|\n' "$LOGF";; esac; return 0; }
+}
+test_log_files_skip_missing() {
+    _logfile_reply; local o; o=$(dk_log_files)
+    assert_eq 1 "$(grep -c . <<<"$o")" "one file"; assert_eq "a|$LOGF|5" "$o" "line"
+}
+test_df_text_shows_container_logs() {
+    _df_reply; assert_contains "$(dk_df_text)" "Container logs" "line"
+}
+test_big_logs_threshold() {
+    _logfile_reply
+    DK_BIGLOG_MB=0; assert_contains "$(dk_big_logs)" "a|" "over 0"
+    DK_BIGLOG_MB=100; assert_eq "" "$(dk_big_logs)" "not over 100"
+}
+test_shrink_big_logs_empties_file() {
+    _logfile_reply; DK_BIGLOG_MB=0
+    ANSWERS="biglogs" dk_cleanup_menu >/dev/null 2>&1
+    assert_true exists test -f "$LOGF"; assert_eq 0 "$(stat -c %s "$LOGF")" "emptied"
+}
+test_biglogs_off_by_default() {
+    _logfile_reply; ANSWERS="" dk_cleanup_menu
+    local a; a=$(cat "$T/check.args")
+    assert_eq OFF "$(grep -A2 -x biglogs <<<"$a" | sed -n 3p)" "off"
+    assert_contains "$(grep -A1 -x biglogs <<<"$a" | sed -n 2p)" "log history is lost" "warned"
+}
+test_help_mentions_log_limits() {
+    dk_help; assert_contains "$(cat "$T/ui.log")" "Log limits" "help"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
