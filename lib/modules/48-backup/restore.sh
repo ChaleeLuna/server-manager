@@ -83,3 +83,200 @@ sb_restore_tool() {
     fi
     return $SB_STEP_RC
 }
+
+# ---- users ----------------------------------------------------------------------------
+_sb_home() { getent passwd "$1" | cut -d: -f6; }
+
+# _sb_add_keys <user> <keys file>  - appends the key lines the user does not have yet
+_sb_add_keys() {
+    local u=$1 src=$2 home dst line n=0
+    home=$(_sb_home "$u"); home=${home:-/home/$u}
+    dst="$SB_ROOT$home/.ssh/authorized_keys"
+    mkdir -p "$(dirname "$dst")"; touch "$dst"
+    while IFS= read -r line; do
+        [[ -z $line ]] && continue
+        grep -qxF -- "$line" "$dst" || { printf '%s\n' "$line" >>"$dst"; n=$(( n + 1 )); }
+    done <"$src"
+    chmod 700 "$(dirname "$dst")"; chmod 600 "$dst"
+    chown -R "$u:" "$(dirname "$dst")" 2>/dev/null
+    echo "$n"
+}
+
+# sb_restore_users <dir>  - missing groups and users (same password), SSH keys added, sudo files
+sb_restore_users() {
+    local d=$1 name shell gecos hash groups g members m keep n f
+    SB_STEP_RC=0
+    [[ -f $d/users/users.txt ]] || { _sb_skip "users" "not in the backup"; return 0; }
+    while IFS='|' read -r g members; do
+        [[ $g =~ ^[a-z_][a-z0-9_-]*$ ]] || continue
+        getent group "$g" >/dev/null 2>&1 && continue
+        if groupadd "$g" >/dev/null 2>&1; then _sb_ok "group $g"; else _sb_bad "group $g" "groupadd failed"; fi
+    done <"$d/users/groups.txt"
+    while IFS='|' read -r name shell gecos hash groups; do
+        [[ $name =~ ^[a-z_][a-z0-9_-]*$ ]] || continue
+        if getent passwd "$name" >/dev/null 2>&1; then
+            n=0; [[ -f $d/users/keys/$name ]] && n=$(_sb_add_keys "$name" "$d/users/keys/$name")
+            _sb_ok "user $name (already here, password kept, $n key(s) added)"
+            continue
+        fi
+        keep=""
+        for g in ${groups//,/ }; do getent group "$g" >/dev/null 2>&1 && keep+="${keep:+,}$g"; done
+        if ! useradd -m -s "${shell:-/bin/bash}" -c "$gecos" ${keep:+-G "$keep"} "$name" >/dev/null 2>&1; then
+            _sb_bad "user $name" "useradd failed"; continue
+        fi
+        # the hash goes on stdin, never on a command line
+        [[ -n $hash ]] && { printf '%s:%s\n' "$name" "$hash" | chpasswd -e >/dev/null 2>&1 || _sb_bad "password of $name" "chpasswd failed"; }
+        [[ -f $d/users/keys/$name ]] && _sb_add_keys "$name" "$d/users/keys/$name" >/dev/null
+        _sb_ok "user $name"
+    done <"$d/users/users.txt"
+    while IFS='|' read -r g members; do
+        for m in ${members//,/ }; do
+            getent passwd "$m" >/dev/null 2>&1 || continue
+            id -nG "$m" 2>/dev/null | tr ' ' '\n' | grep -qx -- "$g" || gpasswd -a "$m" "$g" >/dev/null 2>&1
+        done
+    done <"$d/users/groups.txt"
+    for f in "$d"/users/sudo/server-manager-*; do
+        [[ -f $f ]] || continue
+        if visudo -cf "$f" >/dev/null 2>&1; then
+            mkdir -p "$SB_ROOT/etc/sudoers.d"
+            cp "$f" "$SB_ROOT/etc/sudoers.d/${f##*/}" && chmod 440 "$SB_ROOT/etc/sudoers.d/${f##*/}"
+            _sb_ok "sudo ${f##*/}"
+        else
+            _sb_bad "sudo ${f##*/}" "visudo refused it"
+        fi
+    done
+    return $SB_STEP_RC
+}
+
+# ---- system -------------------------------------------------------------------------
+_sb_have_docker() { _dk_have_cmd; }
+
+# _sb_safe_admin  - a non-root user with sudo and an SSH key exists on this server
+_sb_safe_admin() {
+    local name x uid gid gecos home shell
+    while IFS=: read -r name x uid gid gecos home shell; do
+        [[ $uid =~ ^[0-9]+$ ]] && (( uid >= 1000 && uid <= 59999 )) || continue
+        [[ -s $SB_ROOT$home/.ssh/authorized_keys ]] || continue
+        id -nG "$name" 2>/dev/null | tr ' ' '\n' | grep -qxE 'sudo|admin|wheel' && return 0
+        [[ -f $SB_ROOT/etc/sudoers.d/server-manager-$name ]] && return 0
+    done < <(getent passwd)
+    return 1
+}
+
+# _sb_ssh_put <src> <name> <what>  - copy into sshd_config.d; taken back out (old one put
+# back) when sshd -t refuses it
+_sb_ssh_put() {
+    local src=$1 dst="$SB_ROOT/etc/ssh/sshd_config.d/$2" old=""
+    mkdir -p "${dst%/*}" "$SB_ROOT/run/sshd"
+    [[ -f $dst ]] && { old=$(mktemp); cp -p "$dst" "$old"; }
+    cp "$src" "$dst"; chmod 644 "$dst"
+    if sshd -t >/dev/null 2>&1; then _sb_ok "$3"; SB_SSH_CHANGED=1; [[ -n $old ]] && rm -f "$old"; return 0; fi
+    if [[ -n $old ]]; then mv -f "$old" "$dst"; else rm -f "$dst"; fi
+    _sb_bad "SSH $2" "sshd -t refused it"
+}
+
+_sb_restore_ssh() {
+    local d=$1 f n p keep me u
+    SB_SSH_CHANGED=""
+    me=${SUDO_USER:-${ADMIN:-root}}
+    for f in "$d"/system/files/etc/ssh/sshd_config.d/*; do
+        [[ -f $f ]] || continue
+        n=${f##*/}
+        case $n in
+            00-*-port.conf)
+                p=$(awk 'tolower($1) == "port" {print $2}' "$f" | paste -sd' ' -)
+                if "${SB_ASK_PORT:-ui_yesno}" "Restore" "The backup moves SSH to port $p.
+Make sure your cloud provider's firewall lets port $p in, or you will be locked out.
+Move SSH to port $p?"; then _sb_ssh_put "$f" "$n" "SSH port $p"
+                else _sb_skip "SSH port $p" "you said no"; fi ;;
+            01-*-root.conf|02-*-auth.conf)
+                local what="SSH root login off"; [[ $n == 02-* ]] && what="SSH password login off"
+                if _sb_safe_admin; then _sb_ssh_put "$f" "$n" "$what"
+                else _sb_skip "$what" "no user with sudo and an SSH key yet - you could be locked out"; fi ;;
+            99-*-deny.conf)
+                keep=""
+                for u in $(sed -n 's/^DenyUsers[[:space:]]*//p' "$f"); do
+                    [[ $u == "$me" ]] && continue
+                    grep -q "^$u|" "$d/users/users.txt" 2>/dev/null || continue
+                    keep+="${keep:+ }$u"
+                done
+                if [[ -z $keep ]]; then _sb_skip "SSH DenyUsers" "nobody left to deny on this server"
+                else
+                    local tmp; tmp=$(mktemp); printf '# Managed by server-manager\nDenyUsers %s\n' "$keep" >"$tmp"
+                    _sb_ssh_put "$tmp" "$n" "SSH DenyUsers $keep"; rm -f "$tmp"
+                fi ;;
+            *) _sb_ssh_put "$f" "$n" "SSH $n" ;;
+        esac
+    done
+    [[ -n $SB_SSH_CHANGED ]] && ssh_reload >/dev/null 2>&1
+    return 0
+}
+
+# sb_restore_system <dir>  - time zone, swap, this tool's drop-in files, SSH (guarded)
+sb_restore_system() {
+    local d=$1 tz mb f p sysctl="" journald="" sysconf="" f2b=""
+    SB_STEP_RC=0; SB_HELD_DAEMON_JSON=""
+    [[ -d $d/system ]] || { _sb_skip "system settings" "not in the backup"; return 0; }
+    tz=$(sed -n 's/^TZ=//p' "$d/system/settings.txt" 2>/dev/null)
+    if [[ -n $tz ]]; then
+        if timedatectl set-timezone "$tz" >/dev/null 2>&1; then _sb_ok "time zone $tz"; else _sb_bad "time zone $tz" "timedatectl failed"; fi
+    fi
+    mb=$(sed -n 's/^SWAP_MB=//p' "$d/system/settings.txt" 2>/dev/null)
+    if [[ $mb =~ ^[0-9]+$ ]]; then
+        if (( $(awk 'NR > 1' "$SB_PROC_SWAPS" 2>/dev/null | wc -l) )); then _sb_skip "swap ${mb} MB" "swap is already on"
+        elif swap_create "$mb" >/dev/null 2>&1; then _sb_ok "swap ${mb} MB"
+        else _sb_bad "swap ${mb} MB" "could not create it"; fi
+    fi
+    while IFS= read -r f; do
+        p=${f#"$d/system/files"}
+        case $p in
+            /etc/ssh/sshd_config.d/*) continue ;;
+            /etc/docker/daemon.json)
+                if _sb_have_docker; then
+                    mkdir -p "$SB_ROOT/etc/docker"; cp "$f" "$SB_ROOT$p"
+                    systemctl restart docker >/dev/null 2>&1; _sb_ok "Docker log limit"
+                else SB_HELD_DAEMON_JSON=$f; _sb_skip "Docker log limit" "Docker is not installed yet (done with the database or tunnel)"; fi
+                continue ;;
+            /etc/sysctl.d/*) sysctl=1 ;;
+            /etc/systemd/journald.conf.d/*) journald=1 ;;
+            /etc/systemd/*) sysconf=1 ;;
+            /etc/fail2ban/*) f2b=1 ;;
+        esac
+        mkdir -p "$SB_ROOT$(dirname "$p")"
+        if cp "$f" "$SB_ROOT$p"; then _sb_ok "$p"; else _sb_bad "$p" "could not copy"; fi
+    done < <(find "$d/system/files" -type f 2>/dev/null | sort)
+    [[ -n $sysctl ]] && sysctl --system >/dev/null 2>&1
+    [[ -n $sysconf ]] && systemctl daemon-reload >/dev/null 2>&1
+    [[ -n $journald ]] && systemctl restart systemd-journald >/dev/null 2>&1
+    if [[ -n $f2b ]]; then
+        if ! command -v fail2ban-client >/dev/null 2>&1; then
+            DEBIAN_FRONTEND=noninteractive apt-get install -y fail2ban >/dev/null 2>&1 || _sb_bad "fail2ban" "could not install it"
+        fi
+        systemctl restart fail2ban >/dev/null 2>&1
+    fi
+    _sb_restore_ssh "$d"
+    return $SB_STEP_RC
+}
+
+# ---- firewall -----------------------------------------------------------------------
+sb_restore_firewall() {
+    local d=$1 f p
+    SB_STEP_RC=0
+    [[ -d $d/firewall ]] || { _sb_skip "firewall" "not in the backup"; return 0; }
+    if ! _ufw_have; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y ufw >/dev/null 2>&1 && _ufw_have ||
+            { _sb_bad "firewall" "could not install ufw"; return 1; }
+    fi
+    mkdir -p "$SB_ROOT/etc/ufw" "$SB_ROOT/etc/default"
+    for f in user.rules user6.rules ufw.conf; do
+        [[ -f $d/firewall/$f ]] && cp "$d/firewall/$f" "$SB_ROOT/etc/ufw/$f" && chmod 640 "$SB_ROOT/etc/ufw/$f"
+    done
+    [[ -f $d/firewall/default-ufw ]] && cp "$d/firewall/default-ufw" "$SB_ROOT/etc/default/ufw"
+    for p in $(ssh_ports); do ufw allow "$p/tcp" >/dev/null 2>&1; done   # SSH first, always
+    if grep -q '^ENABLED=yes' "$d/firewall/ufw.conf" 2>/dev/null; then
+        if ufw --force enable >/dev/null 2>&1; then _sb_ok "firewall rules, firewall on"; else _sb_bad "firewall" "ufw enable failed"; fi
+    else
+        ufw reload >/dev/null 2>&1; _sb_ok "firewall rules (firewall stays off)"
+    fi
+    return $SB_STEP_RC
+}

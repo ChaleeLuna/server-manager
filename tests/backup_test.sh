@@ -408,4 +408,140 @@ test_restore_hostname_answers() {
     assert_eq 2 "$(grep -c 'hostname_set oldbox' "$T/cmd.log")" "called only for yes"
 }
 
+# --- Task 5: restore users, system settings, firewall --------------------------------
+_bku() { # backup folder with users/
+    B=$T/bk; mkdir -p "$B/users/keys" "$B/users/sudo"
+    printf 'alice|/bin/bash|Alice|$6$hash|sudo\nbob|/bin/bash|Bob|$6$bobhash|\n' >"$B/users/users.txt"
+    : >"$B/users/groups.txt"
+    echo "groupx:x:27:" >>"$T/group"; echo "sudo:x:27:" >>"$T/group"
+}
+_bks() { # backup folder with system/ files: _bks <abs path> <content>
+    B=${B:-$T/bk}; mkdir -p "$B/system/files$(dirname "$1")"; printf '%s\n' "$2" >"$B/system/files$1"
+    [[ -f $B/system/settings.txt ]] || : >"$B/system/settings.txt"
+}
+_ssh_d=/etc/ssh/sshd_config.d
+
+test_restore_users_creates_missing() {
+    _bku; echo "ssh-ed25519 AAA alice" >"$B/users/keys/alice"
+    local out; out=$(sb_restore_users "$B")
+    assert_contains "$(cat "$T/cmd.log")" "useradd -m -s /bin/bash -c Alice -G sudo alice" "useradd"
+    assert_contains "$(cat "$T/chpasswd.in")" 'alice:$6$hash' "hash on stdin"
+    assert_not_contains "$(cat "$T/cmd.log")" '$6$' "no hash on a command line"
+    assert_eq "ssh-ed25519 AAA alice" "$(cat "$SB_ROOT/home/alice/.ssh/authorized_keys")" "key"
+    assert_contains "$out" "ok      user alice" "line"
+}
+test_restore_users_existing_keeps_password_adds_keys() {
+    _bku; _user bob 1001 Bob ""; _key bob "key-A"
+    printf 'key-A\nkey-B\n' >"$B/users/keys/bob"
+    sb_restore_users "$B" >/dev/null
+    assert_eq "key-A key-B" "$(paste -sd' ' "$SB_ROOT/home/bob/.ssh/authorized_keys")" "A once, then B"
+    assert_not_contains "$(cat "$T/chpasswd.in" 2>/dev/null)" "bob:" "bob's password untouched"
+    assert_not_contains "$(cat "$T/cmd.log")" "useradd -m -s /bin/bash -c Bob" "not created again"
+}
+test_restore_users_creates_groups_first() {
+    _bku; echo "devs|alice" >"$B/users/groups.txt"
+    sb_restore_users "$B" >/dev/null
+    assert_eq "groupadd devs" "$(grep -m1 -E '^(groupadd|useradd)' "$T/cmd.log")" "group before users"
+}
+test_restore_sudo_needs_visudo() {
+    _bku; echo "alice ALL=(ALL) ALL" >"$B/users/sudo/server-manager-alice"; echo bad >"$B/users/sudo/server-manager-x"
+    _visudo_reply() { [[ $2 != *server-manager-x ]]; }
+    local out; out=$(sb_restore_users "$B")
+    assert_eq 440 "$(stat -c %a "$SB_ROOT/etc/sudoers.d/server-manager-alice")" "good file, mode"
+    assert_false "bad not copied" test -e "$SB_ROOT/etc/sudoers.d/server-manager-x"
+    assert_contains "$out" "FAILED  sudo server-manager-x" "said"
+}
+test_ssh_guard_skips_lockout() {
+    _bks "$_ssh_d/01-server-manager-root.conf" "PermitRootLogin no"
+    _bks "$_ssh_d/02-server-manager-auth.conf" "PasswordAuthentication no"
+    local out; out=$(sb_restore_system "$B")
+    assert_false "root not turned off" test -e "$SB_ROOT$_ssh_d/01-server-manager-root.conf"
+    assert_false "password not turned off" test -e "$SB_ROOT$_ssh_d/02-server-manager-auth.conf"
+    assert_contains "$out" "skipped SSH root login off" "root line"
+    assert_contains "$out" "skipped SSH password login off" "password line"
+}
+test_ssh_guard_allows_with_safe_admin() {
+    _user alice 1000 Alice "sudo"; _key alice "ssh-ed25519 AAA"
+    _bks "$_ssh_d/01-server-manager-root.conf" "PermitRootLogin no"
+    _bks "$_ssh_d/02-server-manager-auth.conf" "PasswordAuthentication no"
+    sb_restore_system "$B" >/dev/null
+    assert_true "root off" test -e "$SB_ROOT$_ssh_d/01-server-manager-root.conf"
+    assert_true "password off" test -e "$SB_ROOT$_ssh_d/02-server-manager-auth.conf"
+}
+test_ssh_port_needs_yes() {
+    _bks "$_ssh_d/00-server-manager-port.conf" "Port 2222"
+    ANSWERS=no sb_restore_system "$B" >/dev/null
+    assert_false "no" test -e "$SB_ROOT$_ssh_d/00-server-manager-port.conf"
+    assert_contains "$(cat "$T/ui.log")" "lets port 2222 in, or you will be locked out" "warned"
+    rm -f "$T/answers"; ANSWERS=yes sb_restore_system "$B" >/dev/null
+    assert_true "yes" test -e "$SB_ROOT$_ssh_d/00-server-manager-port.conf"
+}
+test_ssh_bad_dropin_removed() {
+    _bks "$_ssh_d/03-server-manager-harden.conf" "Bogus yes"
+    _sshd_reply() { return 1; }
+    local out; out=$(sb_restore_system "$B")
+    assert_false "removed again" test -e "$SB_ROOT$_ssh_d/03-server-manager-harden.conf"
+    assert_contains "$out" "FAILED  SSH 03-server-manager-harden.conf" "said"
+}
+test_ssh_bad_dropin_puts_old_back() {
+    mkdir -p "$SB_ROOT$_ssh_d"; echo "Ciphers old" >"$SB_ROOT$_ssh_d/03-server-manager-harden.conf"
+    _bks "$_ssh_d/03-server-manager-harden.conf" "Bogus yes"
+    _sshd_reply() { return 1; }
+    sb_restore_system "$B" >/dev/null
+    assert_eq "Ciphers old" "$(cat "$SB_ROOT$_ssh_d/03-server-manager-harden.conf")" "old one back"
+}
+test_denyusers_spares_current_user() {
+    _bku
+    _bks "$_ssh_d/99-server-manager-deny.conf" "DenyUsers ubuntu mallory bob"
+    printf 'mallory|/bin/bash|M|x|\n' >>"$B/users/users.txt"
+    SUDO_USER=ubuntu; ADMIN=ubuntu; printf 'bob|/bin/bash|Bob|x|\n' >/dev/null
+    sb_restore_system "$B" >/dev/null
+    assert_eq "DenyUsers mallory bob" "$(grep DenyUsers "$SB_ROOT$_ssh_d/99-server-manager-deny.conf")" "ubuntu dropped"
+}
+test_denyusers_drops_names_new_server_only() {
+    _bku; _user ubuntu2 1005 U ""
+    _bks "$_ssh_d/99-server-manager-deny.conf" "DenyUsers ubuntu2 mallory"
+    SUDO_USER=root ADMIN=root
+    sb_restore_system "$B" >/dev/null
+    assert_false "nobody left" grep -q "ubuntu2\|mallory" "$SB_ROOT$_ssh_d/99-server-manager-deny.conf"
+}
+test_restore_system_copies_and_reloads() {
+    _bks /etc/sysctl.d/90-server-manager-bbr.conf "net.core.default_qdisc=fq"
+    _bks /etc/systemd/journald.conf.d/90-server-manager.conf "[Journal]"
+    printf 'TZ=Asia/Bangkok\n' >"$B/system/settings.txt"
+    sb_restore_system "$B" >/dev/null
+    assert_true "copied" test -f "$SB_ROOT/etc/sysctl.d/90-server-manager-bbr.conf"
+    assert_contains "$(cat "$T/cmd.log")" "timedatectl set-timezone Asia/Bangkok" "tz"
+    assert_contains "$(cat "$T/cmd.log")" "sysctl --system" "sysctl"
+    assert_contains "$(cat "$T/cmd.log")" "systemctl restart systemd-journald" "journald"
+}
+test_restore_system_holds_daemon_json() {
+    _bks /etc/docker/daemon.json '{"log-driver":"json-file"}'
+    _sb_have_docker() { return 1; }
+    sb_restore_system "$B" >/dev/null
+    assert_false "not written" test -e "$SB_ROOT/etc/docker/daemon.json"
+    assert_eq "$B/system/files/etc/docker/daemon.json" "$SB_HELD_DAEMON_JSON" "held"
+}
+test_restore_system_writes_daemon_json_when_docker() {
+    _bks /etc/docker/daemon.json '{"log-driver":"json-file"}'
+    _sb_have_docker() { return 0; }
+    sb_restore_system "$B" >/dev/null
+    assert_true "written" test -f "$SB_ROOT/etc/docker/daemon.json"
+    assert_contains "$(cat "$T/cmd.log")" "systemctl restart docker" "restarted"
+}
+test_restore_firewall_allows_ssh_first() {
+    B=$T/bk; mkdir -p "$B/firewall"; echo r4 >"$B/firewall/user.rules"; echo ENABLED=yes >"$B/firewall/ufw.conf"
+    _ufw_have() { return 0; }; ssh_ports() { echo 2222; }
+    sb_restore_firewall "$B" >/dev/null
+    assert_eq r4 "$(cat "$SB_ROOT/etc/ufw/user.rules")" "rules back"
+    local l; l=$(grep '^ufw' "$T/cmd.log" | paste -sd'|' -)
+    assert_contains "$l" "ufw allow 2222/tcp|ufw --force enable" "ssh allowed, then on"
+}
+test_restore_firewall_off_stays_off() {
+    B=$T/bk; mkdir -p "$B/firewall"; echo ENABLED=no >"$B/firewall/ufw.conf"
+    _ufw_have() { return 0; }; ssh_ports() { echo 22; }
+    sb_restore_firewall "$B" >/dev/null
+    assert_not_contains "$(cat "$T/cmd.log")" "enable" "not turned on"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
