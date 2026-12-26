@@ -272,4 +272,53 @@ test_collect_db_waits_for_database_lock() {
     wait
 }
 
+# --- Task 3: open a backup ---------------------------------------------------------
+_made() { _sb_ready; sb_backup_run >/dev/null; ls "$SB_DIR"/server-*.tar.gz.gpg | head -n1; }
+_fmtkey() { sed -E 's/(....)/\1-/g; s/-$//' "$SB_KEY" | tr 'A-Z' 'a-z'; }
+
+test_open_roundtrip() {
+    local f d=$T/open; f=$(_made); mkdir -m 700 "$d"
+    assert_true "opens" sb_open "$f" "$(_fmtkey)" "$d"
+    assert_eq "$(hostname)" "$(sb_manifest "$d" HOST)" "manifest"
+    assert_eq a "$(cat "$d/tool/alerts.conf")" "tool back"
+}
+test_open_wrong_key() {
+    local f d=$T/open; f=$(_made); mkdir -m 700 "$d"
+    assert_false "refused" sb_open "$f" "AAAA-BBBB" "$d"
+    assert_eq "wrong key or damaged file" "$SB_REASON" "reason"
+    assert_eq "" "$(ls -A "$d")" "nothing left"
+}
+test_open_truncated() {
+    local f d=$T/open; f=$(_made); mkdir -m 700 "$d"
+    truncate -s $(( $(stat -c %s "$f") / 2 )) "$f"
+    assert_false "refused" sb_open "$f" "$(cat "$SB_KEY")" "$d"
+    assert_eq "wrong key or damaged file" "$SB_REASON" "reason"
+    assert_eq "" "$(ls -A "$d")" "nothing left"
+}
+test_open_not_a_backup() {
+    local d=$T/open w=$T/w; mkdir -m 700 "$d" "$w"; _sb_ready; echo x >"$w/x"
+    tar -czf - -C "$w" . | gpg --batch --quiet --pinentry-mode loopback --symmetric --passphrase-fd 3 -o "$T/x.gpg" 3<"$SB_KEY"
+    assert_false "refused" sb_open "$T/x.gpg" "$(cat "$SB_KEY")" "$d"
+    assert_eq "not a server backup" "$SB_REASON" "reason"
+}
+test_open_newer_version_refused() {
+    local f d=$T/open; VERSION=99.0.0; f=$(_made); VERSION=1.4.1; mkdir -m 700 "$d"
+    assert_false "refused" sb_open "$f" "$(cat "$SB_KEY")" "$d"
+    assert_contains "$SB_REASON" "made by a newer version (99.0.0) - run Updates first" "reason"
+    VERSION=1.10.0; f=$(_made); VERSION=1.9.0
+    assert_false "1.10 is newer than 1.9" sb_open "$f" "$(cat "$SB_KEY")" "$d"
+}
+test_os_differs() {
+    local d=$T/m; mkdir "$d"
+    printf 'OS_ID=ubuntu\nOS_VERSION=22.04\n' >"$d/manifest"
+    assert_true "differs" sb_os_differs "$d"
+    printf 'OS_ID=ubuntu\nOS_VERSION=24.04\n' >"$d/manifest"
+    assert_false "same" sb_os_differs "$d"
+}
+test_drive_get() {
+    _rclone_reply() { [[ $1 == --config && $3 == copyto ]] && echo data >"${!#}"; return 0; }
+    assert_true "got" sb_drive_get oldbox server-oldbox-2026-01-01_0300.tar.gz.gpg "$T/f"
+    assert_contains "$(cat "$T/rclone.log")" "gdrive:server-manager/oldbox/server/server-oldbox-2026-01-01_0300.tar.gz.gpg" "path"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
