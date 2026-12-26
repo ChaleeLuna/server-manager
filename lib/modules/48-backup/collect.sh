@@ -104,6 +104,11 @@ _sb_collect_db() {
     db_installed || return 1
     if [[ $(db_state) != healthy ]]; then SB_DB_NOTE="PostgreSQL not running"; return 1; fi
     dbs=$(db_list_dbs 2>/dev/null) || { SB_DB_NOTE="could not list the databases"; return 1; }
+    # one dump, backup or restore of the Database at a time (the lock db_with_lock uses)
+    exec 8>>"$STATE_DIR/db-backup.lock"
+    if ! flock -w "${SB_DB_LOCK_WAIT:-600}" 8; then
+        exec 8>&-; SB_DB_NOTE="a database backup or restore is running"; return 1
+    fi
     mkdir -p "$w/db" "$w/.dbtmp"; chmod 700 "$w/db" "$w/.dbtmp"
     for d in $dbs; do
         if f=$(DB_BACKUP_DIR="$w/.dbtmp" db_backup_one "$d"); then mv -f "$f" "$w/db/$d.dump"
@@ -111,6 +116,7 @@ _sb_collect_db() {
     done
     docker exec "$DB_CT" pg_dumpall -U postgres --globals-only >"$w/db/_roles.sql" 2>/dev/null || rm -f "$w/db/_roles.sql"
     rm -rf "$w/.dbtmp"
+    exec 8>&-
     [[ -n $(find "$w/db" -name '*.dump' -print -quit) ]] || { rm -rf "$w/db"; SB_DB_NOTE=${SB_DB_NOTE:-"no database dumped"}; return 1; }
 }
 

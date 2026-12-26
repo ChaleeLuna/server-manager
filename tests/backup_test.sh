@@ -82,6 +82,7 @@ _user() { # name uid gecos groups [hash]
 }
 _key() { mkdir -p "$SB_ROOT/home/$1/.ssh"; printf '%s\n' "$2" >>"$SB_ROOT/home/$1/.ssh/authorized_keys"; }
 _put() { mkdir -p "$(dirname "$SB_ROOT$1")"; printf '%s\n' "${2:-x}" >"$SB_ROOT$1"; }
+_has() { compgen -G "$1" >/dev/null; }
 
 # --- Task 1: settings, key, collect ------------------------------------------------
 test_key_new_format() {
@@ -174,6 +175,101 @@ test_collect_db_dumps() {
     assert_contains "$(cat "$w/db/_roles.sql" 2>/dev/null)" "CREATE ROLE" "roles"
     assert_eq "" "$SB_DB_NOTE" "no note"
     assert_false "nothing left in the Database backup folder" test -e "$T/backups/shop_x.dump"
+}
+
+# --- Task 2: backup run, keep, Drive, schedule ----------------------------------------
+_sb_ready() { echo a >"$CONF_DIR/alerts.conf"; sb_key_new >/dev/null; sb_load; }
+_drive_on() {
+    printf '[gdrive]\ntype = drive\n' >"$DB_RCLONE_CONF"
+    _rclone_reply() {
+        local last=${!#} n
+        case "$*" in
+            *"lsf --format sp"*) n=${last##*/}; echo "$(stat -c %s "$SB_DIR/$n");$n" ;;
+            *"lsf --format p"*)  cat "$T/drive.list" 2>/dev/null; (cd "$SB_DIR" && ls server-*.tar.gz.gpg) ;;
+        esac
+        return 0
+    }
+}
+_dec() { gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 -d "$1" 3<"$SB_KEY" 2>/dev/null; }
+
+test_backup_makes_encrypted_file() {
+    _sb_ready
+    assert_true "run ok" sb_backup_run
+    local f; f=$(ls "$SB_DIR"/server-*.tar.gz.gpg)
+    assert_eq 1 "$(wc -l <<<"$f")" "one file"
+    assert_true "name" grep -Eq "/server-.+-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}\.tar\.gz\.gpg$" <<<"$f"
+    assert_eq 600 "$(stat -c %a "$f")" "mode"
+    assert_contains "$(_dec "$f" | tar -tzf -)" "./manifest" "decrypts to a tar with the manifest"
+    assert_eq "" "$(ls -A "$SB_DIR" | grep -E '^\.work|\.part$')" "nothing left over"
+    local k; k=$(cat "$SB_KEY")
+    assert_not_contains "$(cat "$LOG_FILE" "$T/tg.log" 2>/dev/null)" "$k" "key never logged"
+    assert_contains "$(cat "$STATE_DIR/server-last-backup")" " OK " "result"
+}
+test_backup_trims_local() {
+    _sb_ready; SB_KEEP_LOCAL=3; mkdir -p "$SB_DIR"
+    local d; for d in 01 02 03 04 05; do : >"$SB_DIR/server-x-2020-01-${d}_0300.tar.gz.gpg"; done
+    sb_backup_run
+    assert_eq 3 "$(ls "$SB_DIR" | grep -c '^server-')" "three kept"
+    assert_false "oldest gone" test -e "$SB_DIR/server-x-2020-01-03_0300.tar.gz.gpg"
+    assert_true "04 kept" test -e "$SB_DIR/server-x-2020-01-05_0300.tar.gz.gpg"
+}
+test_backup_uploads_and_trims_drive() {
+    _sb_ready; _drive_on; SB_KEEP_DRIVE=14
+    local i; for i in $(seq -w 1 16); do echo "server-x-2020-01-${i}_0300.tar.gz.gpg"; done >"$T/drive.list"
+    assert_true "run ok" sb_backup_run
+    assert_contains "$(cat "$T/rclone.log")" "copy $SB_DIR/server-" "uploaded"
+    assert_contains "$(cat "$T/rclone.log")" "gdrive:server-manager/$(hostname)/server" "into the host folder"
+    assert_eq 3 "$(grep -c deletefile "$T/rclone.log")" "three oldest removed"
+    assert_contains "$(grep deletefile "$T/rclone.log")" "2020-01-01_0300" "oldest"
+    assert_not_contains "$(grep deletefile "$T/rclone.log")" "2020-01-04_0300" "fourth kept"
+    assert_contains "$(cat "$STATE_DIR/server-last-backup")" "Drive: OK" "result"
+}
+test_backup_drive_not_connected_still_ok() {
+    _sb_ready
+    assert_true "ok" sb_backup_run
+    assert_contains "$(cat "$STATE_DIR/server-last-backup")" "Drive: not connected" "said"
+}
+test_backup_drive_failure_is_failed() {
+    _sb_ready; _drive_on; _rclone_reply() { return 1; }
+    assert_false "fails" sb_backup_run
+    assert_contains "$(cat "$STATE_DIR/server-last-backup")" "Drive: FAILED" "said"
+    assert_true "local copy kept" _has "$SB_DIR/server-*.tar.gz.gpg"
+}
+test_backup_partial_without_db() {
+    _sb_ready; mkdir -p "$DB_DIR"; : >"$DB_COMPOSE"; db_state() { echo exited; }
+    assert_false "rc 1" sb_backup_run
+    assert_true "file made" _has "$SB_DIR/server-*.tar.gz.gpg"
+    assert_contains "$(cat "$STATE_DIR/server-last-backup")" "PARTIAL: no database dump (PostgreSQL not running)" "result"
+    assert_contains "$(cat "$T/tg.log")" "❌" "telegram fail"
+}
+test_timer_without_key_fails() {
+    local out rc=0; out=$(sb_backup_cli 2>&1) || rc=$?
+    assert_eq 1 "$rc" "rc"
+    assert_contains "$out" "no backup key yet - open Server backup once" "said"
+    assert_eq "" "$(ls -A "$SB_DIR" 2>/dev/null)" "nothing written"
+}
+test_schedule_writes_timer() {
+    sb_load
+    sb_schedule_set 03:30
+    assert_contains "$(cat "$SB_UNIT_DIR/$SB_UNIT.timer")" "OnCalendar=*-*-* 03:30:00" "timer"
+    assert_contains "$(cat "$SB_UNIT_DIR/$SB_UNIT.service")" "--server-backup" "service"
+    sb_load; assert_eq 03:30 "$SB_SCHEDULE" "saved"
+    sb_schedule_set off
+    assert_false "timer gone" test -e "$SB_UNIT_DIR/$SB_UNIT.timer"
+    assert_false "service gone" test -e "$SB_UNIT_DIR/$SB_UNIT.service"
+    assert_false "bad time" sb_schedule_set 3:3
+}
+
+test_collect_db_waits_for_database_lock() {
+    mkdir -p "$DB_DIR"; : >"$DB_COMPOSE"
+    db_state() { echo healthy; }; db_list_dbs() { echo shop; }
+    db_backup_one() { local f="$DB_BACKUP_DIR/${1}_x.dump"; echo dump >"$f"; echo "$f"; }
+    ( flock 9; sleep 4 ) 9>>"$STATE_DIR/db-backup.lock" &
+    sleep 0.5
+    local w=$T/w; mkdir "$w"; SB_DB_LOCK_WAIT=1 sb_collect "$w"
+    assert_eq "a database backup or restore is running" "$SB_DB_NOTE" "waited, then gave up"
+    assert_false "no dump" test -e "$w/db"
+    wait
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

@@ -20,6 +20,7 @@
 #    SERVER_MANAGER_UI=plain|whiptail|dialog ./server-manager.sh   force a UI
 #    ./server-manager.sh --alerts-run    one alert check (used by the systemd timer)
 #    ./server-manager.sh --db-backup     back up PostgreSQL (used by the systemd timer)
+#    ./server-manager.sh --server-backup back up this server (used by the systemd timer)
 #    ./server-manager.sh --deploy <app>  deploy an app (used by its GitHub runner)
 #  Requires: Linux, bash 4+, root (re-runs itself with sudo when needed)
 # =============================================================================
@@ -49,7 +50,7 @@ fi
 source "$LIB_DIR/core.sh"
 # shellcheck source=lib/ui.sh
 source "$LIB_DIR/ui.sh"
-[[ ${1:-} == --alerts-run || ${1:-} == --db-backup || ${1:-} == --deploy ]] && SERVER_MANAGER_UI=plain   # background job: no screen
+[[ ${1:-} == --alerts-run || ${1:-} == --db-backup || ${1:-} == --server-backup || ${1:-} == --deploy ]] && SERVER_MANAGER_UI=plain   # background job: no screen
 core_init || exit 1
 
 shopt -s nullglob
@@ -69,6 +70,10 @@ if [[ ${1:-} == --alerts-run ]]; then
 fi
 if [[ ${1:-} == --db-backup ]]; then
     db_backup_cli
+    exit $?
+fi
+if [[ ${1:-} == --server-backup ]]; then
+    sb_backup_cli
     exit $?
 fi
 if [[ ${1:-} == --deploy ]]; then
