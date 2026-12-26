@@ -52,7 +52,11 @@ setup_env() {
     chpasswd() { _log "chpasswd $*"; cat >>"$T/chpasswd.in"; }
     has_systemd() { return 0; }
     alerts_enabled() { [[ -f $T/alerts-on ]]; }
-    docker() { echo "docker $*" >>"$T/docker.log"; _docker_reply "$@"; }
+    docker() {
+        echo "docker $*" >>"$T/docker.log"
+        [[ " $* " == *" -i "* ]] && cat >>"$T/docker.stdin"
+        _docker_reply "$@"
+    }
     _docker_reply() { return 0; }
     rclone() { echo "rclone $*" >>"$T/rclone.log"; _rclone_reply "$@"; }
     _rclone_reply() { return 0; }
@@ -542,6 +546,74 @@ test_restore_firewall_off_stays_off() {
     _ufw_have() { return 0; }; ssh_ports() { echo 22; }
     sb_restore_firewall "$B" >/dev/null
     assert_not_contains "$(cat "$T/cmd.log")" "enable" "not turned on"
+}
+
+# --- Task 6: databases, tunnel, what is left ------------------------------------------
+_bkd() { B=$T/bk; mkdir -p "$B/db"; echo dump >"$B/db/shop.dump"; echo "CREATE ROLE shop;" >"$B/db/_roles.sql"; }
+_spies_db() {
+    _sb_have_docker() { return 0; }
+    db_wait_healthy() { return 0; }
+    db_restore() { echo "db_restore ${1##*/} $2" >>"$T/cmd.log"; }
+    db_install() { echo "db_install" >>"$T/cmd.log"; }
+}
+test_restore_db_uses_restored_settings() {
+    _bkd; _spies_db; mkdir -p "$DB_DIR"; echo "services: {}" >"$DB_COMPOSE"; echo "POSTGRES_PASSWORD=x" >"$DB_ENV"
+    local out; out=$(sb_restore_db "$B")
+    assert_contains "$(cat "$T/docker.log")" "compose --project-directory $DB_DIR -f $DB_COMPOSE up -d" "started from restored settings"
+    assert_contains "$(cat "$T/docker.log")" "psql -U postgres" "roles"
+    assert_contains "$(cat "$T/docker.stdin")" "CREATE ROLE shop;" "roles on stdin"
+    assert_contains "$(cat "$T/cmd.log")" "db_restore shop.dump shop" "database restored"
+    assert_not_contains "$(cat "$T/cmd.log")" "db_install" "not a fresh install"
+    assert_contains "$out" "ok      database shop" "line"
+}
+test_restore_db_fresh_without_settings() {
+    _bkd; _spies_db
+    sb_restore_db "$B" >/dev/null
+    assert_contains "$(cat "$T/cmd.log")" "db_install" "fresh install"
+}
+test_restore_db_installs_docker_first() {
+    _bkd; _spies_db; _sb_have_docker() { return 1; }
+    docker_install() { echo "docker_install $*" >>"$T/cmd.log"; return 1; }
+    local out; out=$(sb_restore_db "$B")
+    assert_contains "$(cat "$T/cmd.log")" "docker_install Restore Server backup > Restore" "asked to install"
+    assert_contains "$out" "FAILED  databases - Docker is not installed" "said"
+    assert_not_contains "$(cat "$T/cmd.log")" "db_restore" "nothing restored"
+}
+test_restore_db_writes_held_daemon_json() {
+    _bkd; _spies_db; mkdir -p "$DB_DIR"; : >"$DB_COMPOSE"
+    echo '{"log-driver":"json-file"}' >"$T/held.json"; SB_HELD_DAEMON_JSON=$T/held.json
+    sb_restore_db "$B" >/dev/null
+    assert_eq '{"log-driver":"json-file"}' "$(cat "$SB_ROOT/etc/docker/daemon.json")" "written"
+    local l; l=$(cat "$T/cmd.log" "$T/docker.log")
+    assert_contains "$(cat "$T/cmd.log")" "systemctl restart docker" "docker restarted"
+    assert_eq "" "$SB_HELD_DAEMON_JSON" "no longer held"
+}
+test_tunnel_skipped_when_not_connected() {
+    dp_cf_ready() { return 1; }
+    assert_contains "$(sb_restore_tunnel)" "skipped Cloudflare tunnel" "skipped"
+}
+test_tunnel_started() {
+    dp_cf_ready() { return 0; }; _sb_have_docker() { return 0; }
+    mkdir -p "$DP_CFD_DIR"; : >"$DP_CFD_DIR/compose.yml"
+    assert_contains "$(sb_restore_tunnel)" "ok      Cloudflare tunnel" "started"
+    assert_contains "$(cat "$T/docker.log")" "-f $DP_CFD_DIR/compose.yml up -d" "compose up"
+}
+test_todo_lists_runners_and_failures() {
+    mkdir -p "$DP_APPS_DIR/web" "$DP_APPS_DIR/api"
+    printf 'APP_REPO=me/web\nAPP_MODE=private\n' >"$DP_APPS_DIR/web/app.conf"
+    printf 'APP_REPO=me/api\nAPP_MODE=public\n' >"$DP_APPS_DIR/api/app.conf"
+    local t; t=$(sb_todo_text "$(printf 'ok      users\nFAILED  firewall - x\n')")
+    assert_contains "$t" "Tailscale" "tailscale"
+    assert_contains "$t" "web: Deploy > Apps > Edit app" "runner web"
+    assert_contains "$t" "api: Deploy > Apps > Edit app" "runner api"
+    assert_contains "$t" "FAILED  firewall - x" "failure repeated"
+    assert_not_contains "$t" "ok      users" "ok lines not repeated"
+    assert_contains "$t" "Docker volumes" "volumes note"
+    assert_contains "$t" "Turn the old server off" "old server"
+    assert_eq "$t" "$(cat "$STATE_DIR/restore-todo.txt")" "saved"
+}
+test_todo_without_private_apps_has_no_tailscale() {
+    assert_not_contains "$(sb_todo_text "")" "Tailscale" "no tailscale"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

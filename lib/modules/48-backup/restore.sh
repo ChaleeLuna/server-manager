@@ -7,6 +7,8 @@
 # =============================================================================
 
 SB_HOST_TAKEN=${SB_HOST_TAKEN:-yes}     # yes = this server took the backup's hostname
+# Functions that can show a dialog (db_install, db_restore, swap_create, docker_install) get
+# only stdout silenced: dialogs draw on stderr, and a hidden dialog would wait for a key.
 
 _sb_ok()   { printf 'ok      %s\n' "$1"; }
 _sb_skip() { printf 'skipped %s - %s\n' "$1" "$2"; }
@@ -224,7 +226,7 @@ sb_restore_system() {
     mb=$(sed -n 's/^SWAP_MB=//p' "$d/system/settings.txt" 2>/dev/null)
     if [[ $mb =~ ^[0-9]+$ ]]; then
         if (( $(awk 'NR > 1' "$SB_PROC_SWAPS" 2>/dev/null | wc -l) )); then _sb_skip "swap ${mb} MB" "swap is already on"
-        elif swap_create "$mb" >/dev/null 2>&1; then _sb_ok "swap ${mb} MB"
+        elif swap_create "$mb" >/dev/null; then _sb_ok "swap ${mb} MB"
         else _sb_bad "swap ${mb} MB" "could not create it"; fi
     fi
     while IFS= read -r f; do
@@ -279,4 +281,83 @@ sb_restore_firewall() {
         ufw reload >/dev/null 2>&1; _sb_ok "firewall rules (firewall stays off)"
     fi
     return $SB_STEP_RC
+}
+
+# ---- Docker, databases, tunnel --------------------------------------------------------
+# _sb_docker_on <what>  - Docker installed and running, the held daemon.json written
+_sb_docker_on() {
+    if ! _sb_have_docker && ! docker_install "Restore" "Server backup > Restore" >/dev/null; then
+        _sb_bad "$1" "Docker is not installed"; return 1
+    fi
+    if [[ -n ${SB_HELD_DAEMON_JSON:-} && -f $SB_HELD_DAEMON_JSON ]]; then
+        mkdir -p "$SB_ROOT/etc/docker"; cp "$SB_HELD_DAEMON_JSON" "$SB_ROOT/etc/docker/daemon.json"
+        systemctl restart docker >/dev/null 2>&1
+        _sb_ok "Docker log limit"; SB_HELD_DAEMON_JSON=""
+    fi
+    return 0
+}
+
+# sb_restore_db <dir>  - PostgreSQL from the restored settings (or a fresh install), roles, databases
+sb_restore_db() {
+    local d=$1 f n
+    SB_STEP_RC=0
+    [[ -d $d/db ]] || { _sb_skip "databases" "not in the backup"; return 0; }
+    _sb_docker_on "databases" || return 1
+    if db_installed; then
+        db_load
+        docker network inspect "$DB_NET" >/dev/null 2>&1 || docker network create "$DB_NET" >/dev/null 2>&1
+        mkdir -p "$DB_DATA"
+        if db_compose up -d >/dev/null 2>&1 && db_wait_healthy; then _sb_ok "PostgreSQL ($DB_IMAGE)"
+        else _sb_bad "databases" "PostgreSQL did not start - see: docker logs $DB_CT"; return 1; fi
+    else
+        db_install >/dev/null || { _sb_bad "databases" "PostgreSQL could not be installed"; return 1; }
+        _sb_ok "PostgreSQL installed"
+    fi
+    if [[ -f $d/db/_roles.sql ]]; then
+        docker exec -i "$DB_CT" psql -U postgres -q <"$d/db/_roles.sql" >/dev/null 2>&1   # "already exists" is fine
+        _sb_ok "database users (roles)"
+    fi
+    for f in "$d"/db/*.dump; do
+        [[ -f $f ]] || continue
+        n=${f##*/}; n=${n%.dump}
+        db_valid_name "$n" || { _sb_bad "database $n" "not a valid name"; continue; }
+        if db_restore "$f" "$n" >/dev/null; then _sb_ok "database $n"; else _sb_bad "database $n" "restore failed - see Database > Restore"; fi
+    done
+    return $SB_STEP_RC
+}
+
+# sb_restore_tunnel  - starts cloudflared from the restored Cloudflare settings
+sb_restore_tunnel() {
+    SB_STEP_RC=0
+    dp_cf_ready 2>/dev/null && [[ -f $DP_CFD_DIR/compose.yml ]] ||
+        { _sb_skip "Cloudflare tunnel" "Cloudflare was not connected"; return 0; }
+    _sb_docker_on "Cloudflare tunnel" || return 1
+    docker network inspect "$DP_WEB_NET" >/dev/null 2>&1 || docker network create "$DP_WEB_NET" >/dev/null 2>&1
+    if dp_cfd_compose up -d >/dev/null 2>&1; then _sb_ok "Cloudflare tunnel"
+    else _sb_bad "Cloudflare tunnel" "it did not start - see: docker logs $DP_CFD_CT"; fi
+    return $SB_STEP_RC
+}
+
+# sb_todo_text <results>  - what the owner still does by hand; saved to restore-todo.txt
+sb_todo_text() {
+    local results=$1 a private="" apps=()
+    for a in $(dp_list_apps 2>/dev/null); do
+        apps+=("$a")
+        grep -qx 'APP_MODE=private' "$DP_APPS_DIR/$a/app.conf" 2>/dev/null && private=1
+    done
+    {
+        echo "Still to do by hand:"
+        echo
+        [[ -n $private ]] && echo "- Tailscale: Deploy > Tailscale > Log in (private apps need it)."
+        for a in "${apps[@]}"; do
+            echo "- $a: Deploy > Apps > Edit app > Runner - install it again (a new token from GitHub), then push or re-run the workflow to deploy it."
+        done
+        (( ${#apps[@]} )) && echo "- Public apps answer once they are deployed again."
+        echo "- App data in Docker volumes was not in the backup."
+        if grep -q '^FAILED' <<<"$results"; then
+            echo; echo "These steps FAILED:"; grep '^FAILED' <<<"$results"
+        fi
+        echo
+        echo "Turn the old server off once this one works: two servers with the same Telegram bot and Drive folder both send alerts and both upload backups."
+    } | tee "$STATE_DIR/restore-todo.txt"
 }
