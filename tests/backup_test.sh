@@ -321,4 +321,91 @@ test_drive_get() {
     assert_contains "$(cat "$T/rclone.log")" "gdrive:server-manager/oldbox/server/server-oldbox-2026-01-01_0300.tar.gz.gpg" "path"
 }
 
+# --- Task 4: restore settings and hostname -----------------------------------------------
+_bk() { # a backup folder with tool/ settings from host oldbox
+    B=$T/bk; mkdir -p "$B/tool/apps/web" "$B/tool/postgres" "$B/state"
+    printf 'SB_FORMAT=1\nHOST=oldbox\nPARTS=tool state\nALERTS=%s\n' "${1:-off}" >"$B/manifest"
+    echo a >"$B/tool/alerts.conf"; echo OLD >"$B/tool/rclone.conf"; echo app >"$B/tool/apps/web/app.conf"
+    echo compose >"$B/tool/postgres/compose.yml"
+    printf 'DB_SCHEDULE=02:00\nDB_DRIVE_DIR=server-manager/oldbox/postgres\n' >"$B/tool/postgres/settings.conf"
+    echo hist >"$B/state/deploy-history.log"
+}
+test_in_use_detection() {
+    rm -rf "$CONF_DIR"; mkdir -p "$CONF_DIR"
+    assert_false "empty" sb_server_in_use
+    echo x >"$CONF_DIR/rclone.conf"; echo k >"$CONF_DIR/backup.key"
+    assert_false "only Drive + key" sb_server_in_use
+    echo a >"$CONF_DIR/alerts.conf"
+    assert_true "has settings" sb_server_in_use
+    rm "$CONF_DIR/alerts.conf"; mkdir -p "$DB_DATA"; echo x >"$DB_DATA/PG_VERSION"
+    assert_true "has a database" sb_server_in_use
+}
+test_save_current() {
+    echo a >"$CONF_DIR/alerts.conf"
+    local p; p=$(sb_save_current)
+    assert_true "saved" test -s "$p"
+    assert_eq 600 "$(stat -c %a "$p")" "mode"
+    assert_contains "$(tar -tzf "$p")" "alerts.conf" "content"
+}
+test_restore_tool_modes_and_key() {
+    _bk; chmod 644 "$B/tool/alerts.conf"
+    sb_restore_tool "$B" "k7qm-$(printf 'A%.0s' {1..28})" 1 >/dev/null
+    assert_eq 600 "$(stat -c %a "$CONF_DIR/alerts.conf")" "file mode"
+    assert_eq 700 "$(stat -c %a "$CONF_DIR/apps/web")" "folder mode"
+    assert_eq "K7QM$(printf 'A%.0s' {1..28})" "$(cat "$SB_KEY")" "key"
+    assert_eq 600 "$(stat -c %a "$SB_KEY")" "key mode"
+    assert_eq hist "$(cat "$STATE_DIR/deploy-history.log")" "history back"
+}
+test_restore_tool_keeps_working_drive() {
+    _bk; printf '[gdrive]\nNEW\n' >"$DB_RCLONE_CONF"
+    sb_restore_tool "$B" KEY 1 >/dev/null
+    assert_contains "$(cat "$DB_RCLONE_CONF")" NEW "current Drive link kept"
+}
+test_restore_tool_takes_drive_when_none() {
+    _bk
+    sb_restore_tool "$B" KEY 1 >/dev/null
+    assert_eq OLD "$(cat "$DB_RCLONE_CONF")" "restored"
+}
+test_restore_tool_without_db_skips_postgres() {
+    _bk; db_schedule_set() { echo "db_schedule_set $*" >>"$T/cmd.log"; }
+    sb_restore_tool "$B" KEY 0 >/dev/null
+    assert_false "no postgres" test -e "$CONF_DIR/postgres"
+    assert_false "no DB timer" grep -q db_schedule_set "$T/cmd.log"
+}
+test_restore_tool_rewrites_drive_dir() {
+    _bk; SB_HOST_TAKEN=no
+    sb_restore_tool "$B" KEY 1 >/dev/null
+    assert_contains "$(cat "$CONF_DIR/postgres/settings.conf")" "DB_DRIVE_DIR=server-manager/$(hostname)/postgres" "rewritten"
+}
+test_restore_tool_keeps_drive_dir_when_name_taken() {
+    _bk; SB_HOST_TAKEN=yes
+    sb_restore_tool "$B" KEY 1 >/dev/null
+    assert_contains "$(cat "$CONF_DIR/postgres/settings.conf")" "DB_DRIVE_DIR=server-manager/oldbox/postgres" "kept"
+}
+test_restore_tool_recreates_timers() {
+    _bk on; printf 'SB_SCHEDULE=03:30\n' >"$B/tool/backup.conf"
+    alerts_enable() { echo "alerts_enable" >>"$T/cmd.log"; }
+    db_schedule_set() { echo "db_schedule_set $*" >>"$T/cmd.log"; }
+    sb_schedule_set() { echo "sb_schedule_set $*" >>"$T/cmd.log"; }
+    local out; out=$(sb_restore_tool "$B" KEY 1)
+    assert_contains "$(cat "$T/cmd.log")" "alerts_enable" "alerts"
+    assert_contains "$(cat "$T/cmd.log")" "db_schedule_set 02:00" "db timer"
+    assert_contains "$(cat "$T/cmd.log")" "sb_schedule_set 03:30" "backup timer"
+    assert_contains "$out" "ok      settings of this tool" "line"
+}
+test_hostname_set() {
+    printf '127.0.0.1\tlocalhost\n127.0.1.1\tnewbox\n' >"$SB_ROOT/etc/hosts"
+    hostname_set oldbox
+    assert_contains "$(cat "$T/cmd.log")" "hostnamectl set-hostname oldbox" "set"
+    assert_contains "$(cat "$SB_ROOT/etc/hosts")" "127.0.1.1	oldbox" "hosts"
+    assert_not_contains "$(cat "$SB_ROOT/etc/hosts")" "newbox" "old line replaced"
+}
+test_restore_hostname_answers() {
+    _bk; hostname_set() { echo "hostname_set $*" >>"$T/cmd.log"; }
+    assert_contains "$(sb_restore_hostname "$B" yes)" "ok      hostname oldbox" "yes"
+    sb_restore_hostname "$B" yes >/dev/null; assert_eq yes "$SB_HOST_TAKEN" "taken"
+    sb_restore_hostname "$B" no >/dev/null; assert_eq no "$SB_HOST_TAKEN" "kept"
+    assert_eq 2 "$(grep -c 'hostname_set oldbox' "$T/cmd.log")" "called only for yes"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

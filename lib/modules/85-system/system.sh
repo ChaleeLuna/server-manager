@@ -9,6 +9,27 @@ current_tz() {
 time_synced() { [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) == yes ]]; }
 
 # ---- hostname ---------------------------------------------------------------------
+# hostname_set <name>  - renames the server (hostnamectl, /etc/hosts, cloud-init); 1 on failure
+hostname_set() {
+    local new=$1 old r=${SB_ROOT:-}
+    old=$(hostname)
+    if command -v hostnamectl >/dev/null && hostnamectl set-hostname "$new" 2>/dev/null; then :
+    else echo "${new%%.*}" >"$r/etc/hostname"; hostname "${new%%.*}" || return 1
+    fi
+    # keep sudo / mail from complaining "unable to resolve host"
+    local entry="$new"; [[ $new == *.* ]] && entry="$new ${new%%.*}"
+    if grep -q '^127\.0\.1\.1' "$r/etc/hosts" 2>/dev/null; then
+        sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$entry/" "$r/etc/hosts"
+    else
+        printf '127.0.1.1\t%s\n' "$entry" >>"$r/etc/hosts"
+    fi
+    # cloud servers: stop cloud-init from putting the old name back at reboot
+    if [[ -d $r/etc/cloud/cloud.cfg.d ]]; then
+        echo "preserve_hostname: true   # set by server-manager" >"$r/etc/cloud/cloud.cfg.d/99-server-manager-hostname.cfg"
+    fi
+    log "hostname $old -> $new"
+}
+
 hostname_change() {
     local old new
     old=$(hostname)
@@ -21,21 +42,7 @@ Use lowercase letters, digits and '-', e.g. web-01 or db.example.com" "$old") ||
         || { ui_msg "Hostname" "Invalid name: '$new'."; return; }
     ui_yesno "Hostname" "Rename the server from '$old' to '$new'?
 Open sessions keep the old name in the prompt until you log in again." || return
-    if command -v hostnamectl >/dev/null && hostnamectl set-hostname "$new" 2>/dev/null; then :
-    else echo "${new%%.*}" >/etc/hostname; hostname "${new%%.*}" || { ui_msg "Hostname" "Could not change the hostname."; return; }
-    fi
-    # keep sudo / mail from complaining "unable to resolve host"
-    local entry="$new"; [[ $new == *.* ]] && entry="$new ${new%%.*}"
-    if grep -q '^127\.0\.1\.1' /etc/hosts; then
-        sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$entry/" /etc/hosts
-    else
-        printf '127.0.1.1\t%s\n' "$entry" >>/etc/hosts
-    fi
-    # cloud servers: stop cloud-init from putting the old name back at reboot
-    if [[ -d /etc/cloud/cloud.cfg.d ]]; then
-        echo "preserve_hostname: true   # set by server-manager" >/etc/cloud/cloud.cfg.d/99-server-manager-hostname.cfg
-    fi
-    log "hostname $old -> $new"
+    hostname_set "$new" || { ui_msg "Hostname" "Could not change the hostname."; return; }
     ui_msg "Hostname" "The server is now called '$(hostname)'."
 }
 
