@@ -9,6 +9,7 @@
 sb_open() {
     local f=$1 key d=$3 v rc
     key=$(sb_key_norm "$2"); SB_REASON=""
+    sb_need_gpg || { SB_REASON="gpg could not be installed (apt-get install gnupg)"; return 1; }
     gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 -d "$f" 3<<<"$key" 2>/dev/null |
         tar -xzf - -C "$d" 2>/dev/null
     rc=("${PIPESTATUS[@]}")

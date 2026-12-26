@@ -473,6 +473,7 @@ test_ssh_guard_allows_with_safe_admin() {
     assert_true "password off" test -e "$SB_ROOT$_ssh_d/02-server-manager-auth.conf"
 }
 test_ssh_port_needs_yes() {
+    ssh_ports() { echo 22; }; port_listening() { return 0; }; ssh_restart() { :; }
     _bks "$_ssh_d/00-server-manager-port.conf" "Port 2222"
     ANSWERS=no sb_restore_system "$B" >/dev/null
     assert_false "no" test -e "$SB_ROOT$_ssh_d/00-server-manager-port.conf"
@@ -683,6 +684,92 @@ test_restore_flow_hostname_answer_reaches_tool_step() {
     ANSWERS=$(printf 'file\n%s\nKEY\nyes\nno\ntool' "$T/b.gpg")
     sb_restore_flow
     assert_contains "$(cat "$T/calls")" "tool host_taken=no" "tool step saw the answer"
+}
+
+# --- final review fixes ------------------------------------------------------------
+test_pick_from_drive_on_fresh_server() {   # C1
+    db_drive_ready() { [[ -f $T/connected ]]; }
+    db_drive_connect() { echo "Installing rclone ..."; touch "$T/connected"; }
+    sb_drive_hosts() { echo oldbox; }; sb_drive_list() { echo server-oldbox-2026-01-01_0300.tar.gz.gpg; }
+    sb_drive_get() { echo data >"$3"; }
+    ANSWERS=$(printf 'drive\noldbox\nserver-oldbox-2026-01-01_0300.tar.gz.gpg')
+    _sb_pick_file "$T" >/dev/null
+    assert_eq "$T/server-oldbox-2026-01-01_0300.tar.gz.gpg" "$SB_PICKED" "only the path, no install output"
+}
+test_ssh_port_keeps_current_port() {   # C2
+    _bks "$_ssh_d/00-server-manager-port.conf" "Port 2222"
+    ssh_ports() { echo 22; }; port_listening() { return 0; }
+    ssh_restart() { echo "ssh_restart" >>"$T/cmd.log"; }
+    local out; out=$(ANSWERS=yes sb_restore_system "$B")
+    local f; f=$(cat "$SB_ROOT$_ssh_d/00-server-manager-port.conf")
+    assert_contains "$f" "Port 2222" "new port"
+    assert_contains "$f" "Port 22" "current port kept"
+    assert_contains "$(cat "$T/cmd.log")" "ssh_restart" "restarted (socket activation needs it)"
+    assert_contains "$out" "SSH Manager" "says how to drop the old port"
+}
+test_ssh_port_not_listening_rolls_back() {   # C2
+    _bks "$_ssh_d/00-server-manager-port.conf" "Port 2222"
+    ssh_ports() { echo 22; }; port_listening() { [[ $1 == 22 ]]; }
+    ssh_restart() { echo "ssh_restart" >>"$T/cmd.log"; }
+    local out; out=$(ANSWERS=yes sb_restore_system "$B")
+    assert_false "taken back" test -e "$SB_ROOT$_ssh_d/00-server-manager-port.conf"
+    assert_contains "$out" "FAILED  SSH port 2222" "said"
+    assert_eq 2 "$(grep -c ssh_restart "$T/cmd.log")" "restarted again on the old port"
+}
+test_restore_db_screens_stay_visible() {   # I1
+    _bkd; _spies_db; mkdir -p "$DB_DIR"; : >"$DB_COMPOSE"
+    db_restore() { echo "SCREEN"; }
+    local out; out=$(sb_restore_db "$B" 2>"$T/err")
+    assert_not_contains "$out" "SCREEN" "not mixed into the result lines"
+    assert_contains "$(cat "$T/err")" "SCREEN" "still on the terminal"
+}
+test_docker_install_screen_stays_visible() {   # I1
+    _bkd; _spies_db; _sb_have_docker() { return 1; }
+    docker_install() { echo "Press Enter to continue..."; return 1; }
+    sb_restore_db "$B" >/dev/null 2>"$T/err"
+    assert_contains "$(cat "$T/err")" "Press Enter" "visible"
+}
+test_key_never_on_a_command_line() {   # I2
+    ui_msg()   { printf 'MSG %s\n%s\n' "$1" "$2" >>"$T/args.log"; }
+    ui_yesno() { printf 'YESNO %s\n%s\n' "$1" "$2" >>"$T/args.log"; [[ $(_answer) == yes ]]; }
+    ui_text()  { echo "TEXT $1" >>"$T/ui.log"; cat >>"$T/ui.log"; }
+    ANSWERS=yes sb_key_first_time
+    assert_not_contains "$(cat "$T/args.log")" "$(cat "$SB_KEY")" "not in dialog arguments (raw)"
+    assert_not_contains "$(cat "$T/args.log")" "$(sb_key_show)" "not in dialog arguments (grouped)"
+    assert_contains "$(cat "$T/ui.log")" "$(sb_key_show)" "shown from a file"
+}
+test_ssh_guard_ignores_users_being_denied() {   # I3
+    _user ubuntu 1000 U "sudo"; _key ubuntu "ssh-ed25519 AAA"
+    B=$T/bk; mkdir -p "$B/users"; printf 'ubuntu|/bin/bash|U|x|\n' >"$B/users/users.txt"
+    _bks "$_ssh_d/01-server-manager-root.conf" "PermitRootLogin no"
+    _bks "$_ssh_d/99-server-manager-deny.conf" "DenyUsers ubuntu"
+    SUDO_USER="" ADMIN=root
+    local out; out=$(sb_restore_system "$B")
+    assert_false "root login not turned off" test -e "$SB_ROOT$_ssh_d/01-server-manager-root.conf"
+    assert_contains "$out" "skipped SSH root login off" "said"
+}
+test_gpg_installed_when_missing() {   # I4
+    _sb_have_gpg() { [[ -f $T/gpg-in ]]; }
+    _apt_get_reply() { [[ $* == *gnupg* ]] && touch "$T/gpg-in"; return 0; }
+    assert_true "installed" sb_need_gpg
+    assert_contains "$(cat "$T/cmd.log")" "install -y gnupg" "apt"
+}
+test_open_says_when_gpg_missing() {   # I4
+    _sb_have_gpg() { return 1; }
+    mkdir -m 700 "$T/o"; echo x >"$T/f"
+    assert_false "refused" sb_open "$T/f" KEY "$T/o"
+    assert_eq "gpg could not be installed (apt-get install gnupg)" "$SB_REASON" "reason"
+}
+test_backup_says_when_gpg_missing() {   # I4
+    _sb_ready; _sb_have_gpg() { return 1; }
+    assert_false "fails" sb_backup_run
+    assert_contains "$(cat "$STATE_DIR/server-last-backup")" "gpg could not be installed" "reason"
+}
+test_apt_waits_for_the_lock() {   # re-graded minor: apt lock right after a cloud server boots
+    B=$T/bk; mkdir -p "$B/firewall"; echo ENABLED=no >"$B/firewall/ufw.conf"
+    _ufw_have() { [[ -f $T/ufw-in ]]; }; _apt_get_reply() { touch "$T/ufw-in"; }; ssh_ports() { echo 22; }
+    sb_restore_firewall "$B" >/dev/null
+    assert_contains "$(cat "$T/cmd.log")" "DPkg::Lock::Timeout=300" "waits for the apt lock"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

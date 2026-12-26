@@ -3,15 +3,19 @@
 #  48-backup/menu.sh - the Server backup menu and the restore flow
 # =============================================================================
 
+# _sb_key_screen <intro>  - the key on a text screen read from a file, so it is never on
+# a command line where other users could see it (ps)
+_sb_key_screen() {
+    { echo "$1"; echo; echo "    $(sb_key_show)"; echo
+      echo "Write it down somewhere that is not this server (a password manager)."
+      echo "Without it no backup can be restored - nobody can open them, not even you."; } | ui_text "Backup key"
+    [[ -n ${TMP_FILE:-} ]] && : >"$TMP_FILE"     # ui_text kept a copy there
+}
+
 # sb_key_first_time  - makes the key, shows it, keeps it only after "I wrote it down"
 sb_key_first_time() {
     sb_key_new >/dev/null
-    ui_msg "Backup key" "This is the key that opens your server backups:
-
-    $(sb_key_show)
-
-Write it down somewhere that is not this server (a password manager).
-Without it no backup can be restored - nobody can open them, not even you."
+    _sb_key_screen "This is the key that opens your server backups:"
     if ui_yesno "Backup key" "I wrote the key down somewhere that is not this server."; then
         log "server backup: key made"; return 0
     fi
@@ -78,9 +82,7 @@ sb_menu() {
             key)
                 if ! sb_key_have; then ui_msg "Backup key" "No key yet - it is made on the first Backup now."
                 elif ui_yesno "Backup key" "Show the backup key on screen now?"; then
-                    ui_msg "Backup key" "    $(sb_key_show)
-
-Keep it somewhere that is not this server."
+                    _sb_key_screen "The key that opens this server's backups:"
                 fi ;;
             drive)
                 if db_drive_ready; then ui_msg "Google Drive" "Connected. Server backups go to $(sb_drive_dir)."
@@ -91,18 +93,21 @@ Keep it somewhere that is not this server."
 }
 
 # ---- restore ------------------------------------------------------------------------
-# _sb_pick_file  - prints the backup file to open (downloaded into <tmp> when from Drive)
+# _sb_pick_file <tmp>  - sets SB_PICKED to the backup file (downloaded into <tmp> when from
+# Drive). Runs in the caller's shell: rclone install and Drive connect print to the
+# screen, and that must not end up in the file name.
 _sb_pick_file() {
     local tmp=$1 src host f items=() h
+    SB_PICKED=""
     src=$(UI_NOTAGS=1 ui_menu "Restore from" "Where is the backup?" \
         drive "From Google Drive - pick the old server and a backup" \
         file  "A file on this server - e.g. copied here with scp") || return 1
     if [[ $src == file ]]; then
         f=$(ui_input "Restore" "Full path of the backup file (server-....tar.gz.gpg):") || return 1
         [[ -s $f ]] || { ui_msg "Restore" "File not found: $f"; return 1; }
-        printf '%s\n' "$f"; return 0
+        SB_PICKED=$f; return 0
     fi
-    db_drive_ready || db_drive_connect || return 1
+    db_drive_ready || db_drive_connect >&2 || return 1
     for h in $(sb_drive_hosts); do items+=("$h" "$h"); done
     (( ${#items[@]} )) || { ui_msg "Restore" "No server backups on this Google Drive (folder server-manager/)."; return 1; }
     host=$(ui_menu "Restore" "Which server was it?" "${items[@]}") || return 1
@@ -112,7 +117,7 @@ _sb_pick_file() {
     f=$(ui_menu "Restore" "Which backup? (newest first)" "${items[@]}") || return 1
     ui_info "Restore" "Downloading $f..."
     sb_drive_get "$host" "$f" "$tmp/$f" || { ui_msg "Restore" "Could not download $f from Drive."; return 1; }
-    printf '%s\n' "$tmp/$f"
+    SB_PICKED="$tmp/$f"
 }
 
 sb_restore_flow() {
@@ -121,7 +126,8 @@ sb_restore_flow() {
     # shellcheck disable=SC2064
     trap "rm -rf '$tmp'" RETURN
     d=$tmp/open; mkdir -m 700 "$d"
-    file=$(_sb_pick_file "$tmp") || return 0
+    _sb_pick_file "$tmp" || return 0
+    file=$SB_PICKED
     while :; do
         key=$(ui_password "Restore" "Backup key (the one you wrote down):") || return 0
         sb_open "$file" "$key" "$d" && break

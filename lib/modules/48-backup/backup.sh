@@ -75,6 +75,7 @@ sb_backup_run() {
 _sb_backup_locked() {
     local work name out last need free size drive="not connected" rc=0 msg
     sb_key_have || { _sb_fail "no backup key yet - open Server backup once"; return 1; }
+    sb_need_gpg || { _sb_fail "gpg could not be installed (apt-get install gnupg)"; return 1; }
     mkdir -p "$SB_DIR"; chmod 700 "$SB_DIR"
     last=$(sb_local_list | head -n1)
     need=$(( 50 * 1048576 ))

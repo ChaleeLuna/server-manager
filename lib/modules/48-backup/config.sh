@@ -59,3 +59,10 @@ sb_key_new() {
 
 # sb_key_show  - the key in groups of 4
 sb_key_show() { sed -E 's/(....)/\1-/g; s/-$//' "$SB_KEY"; }
+
+# apt waits for the lock (unattended-upgrades holds it right after a cloud server boots)
+sb_apt_install() { DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y "$@" >/dev/null 2>&1; }
+
+_sb_have_gpg() { command -v gpg >/dev/null 2>&1; }
+# sb_need_gpg  - gpg installed (gnupg) or 1
+sb_need_gpg() { _sb_have_gpg && return 0; sb_apt_install gnupg; _sb_have_gpg; }

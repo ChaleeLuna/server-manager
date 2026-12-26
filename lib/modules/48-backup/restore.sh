@@ -7,8 +7,9 @@
 # =============================================================================
 
 SB_HOST_TAKEN=${SB_HOST_TAKEN:-yes}     # yes = this server took the backup's hostname
-# Functions that can show a dialog (db_install, db_restore, swap_create, docker_install) get
-# only stdout silenced: dialogs draw on stderr, and a hidden dialog would wait for a key.
+# Functions that can show a screen (db_install, db_restore, swap_create, docker_install)
+# write it to stderr (>&2): ui_text and run_visible draw on stdout, which the callers
+# capture as result lines - a hidden screen would wait for a key nobody knows to press.
 
 _sb_ok()   { printf 'ok      %s\n' "$1"; }
 _sb_skip() { printf 'skipped %s - %s\n' "$1" "$2"; }
@@ -152,12 +153,13 @@ sb_restore_users() {
 
 # ---- system -------------------------------------------------------------------------
 _sb_have_docker() { _dk_have_cmd; }
-
-# _sb_safe_admin  - a non-root user with sudo and an SSH key exists on this server
+# _sb_safe_admin [denied names]  - a non-root user with sudo and an SSH key exists on this
+# server (and is not one of the names this restore is about to deny)
 _sb_safe_admin() {
-    local name x uid gid gecos home shell
+    local name x uid gid gecos home shell deny=" ${1:-} "
     while IFS=: read -r name x uid gid gecos home shell; do
         [[ $uid =~ ^[0-9]+$ ]] && (( uid >= 1000 && uid <= 59999 )) || continue
+        [[ $deny == *" $name "* ]] && continue
         [[ -s $SB_ROOT$home/.ssh/authorized_keys ]] || continue
         id -nG "$name" 2>/dev/null | tr ' ' '\n' | grep -qxE 'sudo|admin|wheel' && return 0
         [[ -f $SB_ROOT/etc/sudoers.d/server-manager-$name ]] && return 0
@@ -177,10 +179,45 @@ _sb_ssh_put() {
     _sb_bad "SSH $2" "sshd -t refused it"
 }
 
+# _sb_deny_list <dir> <deny file>  - the DenyUsers names to keep: never the user running the
+# restore, only names the backup's users had
+_sb_deny_list() {
+    local me=${SUDO_USER:-${ADMIN:-root}} u keep=""
+    while read -r u; do
+        [[ -z $u || $u == "$me" ]] && continue
+        grep -q "^$u|" "$1/users/users.txt" 2>/dev/null || continue
+        keep+="${keep:+ }$u"
+    done < <(sed -n 's/^DenyUsers[[:space:]]*//p' "$2" | tr ' \t' '\n\n')
+    printf '%s' "$keep"
+}
+
+# _sb_ssh_port <src> <name>  - the backup's port, with the ports SSH uses now kept open too,
+# so a port that does not come up never locks anyone out. Restarted (Ubuntu's ssh.socket
+# needs that), then checked; put back when sshd does not listen on it.
+_sb_ssh_port() {
+    local src=$1 name=$2 new cur p tmp dst="$SB_ROOT/etc/ssh/sshd_config.d/$2" missing=""
+    new=$(awk 'tolower($1) == "port" {print $2}' "$src" | paste -sd' ' -)
+    cur=$(ssh_ports | paste -sd' ' -)
+    tmp=$(mktemp)
+    { echo "# Managed by server-manager (restored: $new, kept: $cur)"
+      for p in $new $cur; do echo "Port $p"; done | awk '!seen[$0]++'; } >"$tmp"
+    _sb_ssh_put "$tmp" "$name" "SSH port file" >/dev/null || { rm -f "$tmp"; _sb_bad "SSH port $new" "sshd -t refused it"; return 1; }
+    rm -f "$tmp"
+    ssh_restart >/dev/null 2>&1
+    for p in $new; do port_listening "$p" || missing+=" $p"; done
+    if [[ -n $missing ]]; then
+        rm -f "$dst"; ssh_restart >/dev/null 2>&1
+        _sb_bad "SSH port $new" "sshd did not listen on$missing - SSH stays on $cur"; return 1
+    fi
+    if [[ " $new " == *" $cur "* ]]; then _sb_ok "SSH port $new"
+    else _sb_ok "SSH port $new - $cur stays open too; once you can log in on $new, close it: SSH Manager > Change SSH port"; fi
+}
+
 _sb_restore_ssh() {
-    local d=$1 f n p keep me u
+    local d=$1 f n p keep="" deny
     SB_SSH_CHANGED=""
-    me=${SUDO_USER:-${ADMIN:-root}}
+    deny=$(ls "$d"/system/files/etc/ssh/sshd_config.d/99-*-deny.conf 2>/dev/null | head -n1)
+    [[ -n $deny ]] && keep=$(_sb_deny_list "$d" "$deny")
     for f in "$d"/system/files/etc/ssh/sshd_config.d/*; do
         [[ -f $f ]] || continue
         n=${f##*/}
@@ -189,19 +226,13 @@ _sb_restore_ssh() {
                 p=$(awk 'tolower($1) == "port" {print $2}' "$f" | paste -sd' ' -)
                 if "${SB_ASK_PORT:-ui_yesno}" "Restore" "The backup moves SSH to port $p.
 Make sure your cloud provider's firewall lets port $p in, or you will be locked out.
-Move SSH to port $p?"; then _sb_ssh_put "$f" "$n" "SSH port $p"
+Move SSH to port $p?"; then _sb_ssh_port "$f" "$n"
                 else _sb_skip "SSH port $p" "you said no"; fi ;;
             01-*-root.conf|02-*-auth.conf)
                 local what="SSH root login off"; [[ $n == 02-* ]] && what="SSH password login off"
-                if _sb_safe_admin; then _sb_ssh_put "$f" "$n" "$what"
+                if _sb_safe_admin "$keep"; then _sb_ssh_put "$f" "$n" "$what"
                 else _sb_skip "$what" "no user with sudo and an SSH key yet - you could be locked out"; fi ;;
             99-*-deny.conf)
-                keep=""
-                for u in $(sed -n 's/^DenyUsers[[:space:]]*//p' "$f"); do
-                    [[ $u == "$me" ]] && continue
-                    grep -q "^$u|" "$d/users/users.txt" 2>/dev/null || continue
-                    keep+="${keep:+ }$u"
-                done
                 if [[ -z $keep ]]; then _sb_skip "SSH DenyUsers" "nobody left to deny on this server"
                 else
                     local tmp; tmp=$(mktemp); printf '# Managed by server-manager\nDenyUsers %s\n' "$keep" >"$tmp"
@@ -226,7 +257,7 @@ sb_restore_system() {
     mb=$(sed -n 's/^SWAP_MB=//p' "$d/system/settings.txt" 2>/dev/null)
     if [[ $mb =~ ^[0-9]+$ ]]; then
         if (( $(awk 'NR > 1' "$SB_PROC_SWAPS" 2>/dev/null | wc -l) )); then _sb_skip "swap ${mb} MB" "swap is already on"
-        elif swap_create "$mb" >/dev/null; then _sb_ok "swap ${mb} MB"
+        elif swap_create "$mb" >&2; then _sb_ok "swap ${mb} MB"
         else _sb_bad "swap ${mb} MB" "could not create it"; fi
     fi
     while IFS= read -r f; do
@@ -252,7 +283,7 @@ sb_restore_system() {
     [[ -n $journald ]] && systemctl restart systemd-journald >/dev/null 2>&1
     if [[ -n $f2b ]]; then
         if ! command -v fail2ban-client >/dev/null 2>&1; then
-            DEBIAN_FRONTEND=noninteractive apt-get install -y fail2ban >/dev/null 2>&1 || _sb_bad "fail2ban" "could not install it"
+            sb_apt_install fail2ban || _sb_bad "fail2ban" "could not install it"
         fi
         systemctl restart fail2ban >/dev/null 2>&1
     fi
@@ -266,7 +297,7 @@ sb_restore_firewall() {
     SB_STEP_RC=0
     [[ -d $d/firewall ]] || { _sb_skip "firewall" "not in the backup"; return 0; }
     if ! _ufw_have; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y ufw >/dev/null 2>&1 && _ufw_have ||
+        sb_apt_install ufw && _ufw_have ||
             { _sb_bad "firewall" "could not install ufw"; return 1; }
     fi
     mkdir -p "$SB_ROOT/etc/ufw" "$SB_ROOT/etc/default"
@@ -286,7 +317,7 @@ sb_restore_firewall() {
 # ---- Docker, databases, tunnel --------------------------------------------------------
 # _sb_docker_on <what>  - Docker installed and running, the held daemon.json written
 _sb_docker_on() {
-    if ! _sb_have_docker && ! docker_install "Restore" "Server backup > Restore" >/dev/null; then
+    if ! _sb_have_docker && ! docker_install "Restore" "Server backup > Restore" >&2; then
         _sb_bad "$1" "Docker is not installed"; return 1
     fi
     if [[ -n ${SB_HELD_DAEMON_JSON:-} && -f $SB_HELD_DAEMON_JSON ]]; then
@@ -310,7 +341,7 @@ sb_restore_db() {
         if db_compose up -d >/dev/null 2>&1 && db_wait_healthy; then _sb_ok "PostgreSQL ($DB_IMAGE)"
         else _sb_bad "databases" "PostgreSQL did not start - see: docker logs $DB_CT"; return 1; fi
     else
-        db_install >/dev/null || { _sb_bad "databases" "PostgreSQL could not be installed"; return 1; }
+        db_install >&2 || { _sb_bad "databases" "PostgreSQL could not be installed"; return 1; }
         _sb_ok "PostgreSQL installed"
     fi
     if [[ -f $d/db/_roles.sql ]]; then
@@ -321,7 +352,7 @@ sb_restore_db() {
         [[ -f $f ]] || continue
         n=${f##*/}; n=${n%.dump}
         db_valid_name "$n" || { _sb_bad "database $n" "not a valid name"; continue; }
-        if db_restore "$f" "$n" >/dev/null; then _sb_ok "database $n"; else _sb_bad "database $n" "restore failed - see Database > Restore"; fi
+        if db_restore "$f" "$n" >&2; then _sb_ok "database $n"; else _sb_bad "database $n" "restore failed - see Database > Restore"; fi
     done
     return $SB_STEP_RC
 }
