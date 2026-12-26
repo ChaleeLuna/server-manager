@@ -616,4 +616,73 @@ test_todo_without_private_apps_has_no_tailscale() {
     assert_not_contains "$(sb_todo_text "")" "Tailscale" "no tailscale"
 }
 
+# --- Task 7: menu and restore flow ----------------------------------------------------
+test_first_key_needs_yes() {
+    ANSWERS=no
+    assert_false "refused" sb_key_first_time
+    assert_false "no key left" test -e "$SB_KEY"
+}
+test_first_key_yes_keeps_and_shows_it() {
+    ANSWERS=yes
+    assert_true "kept" sb_key_first_time
+    assert_true "key" sb_key_have
+    assert_contains "$(cat "$T/ui.log")" "$(sb_key_show)" "shown in groups"
+    assert_contains "$(cat "$T/ui.log")" "not this server" "warned"
+}
+_flow_spies() {
+    sb_open() { printf 'SB_FORMAT=1\nHOST=oldbox\nDATE=2026-12-26 03:30\nTOOL_VERSION=1.4.1\nPARTS=tool users system firewall db\n' >"$3/manifest"
+                [[ $(cat "$T/open.count" 2>/dev/null) == fail1 ]] && { : >"$T/open.count"; SB_REASON="wrong key or damaged file"; return 1; }
+                echo "open $1 $2" >>"$T/calls"; }
+    sb_os_differs() { return 1; }
+    sb_server_in_use() { return 1; }
+    sb_save_current() { echo "save" >>"$T/calls"; echo "$T/saved.tgz"; }
+    local p
+    for p in hostname tool users system firewall db tunnel; do
+        eval "sb_restore_$p() { echo $p >>\"\$T/calls\"; echo \"ok      $p\"; }"
+    done
+    sb_todo_text() { echo todo; }
+    echo x >"$T/b.gpg"
+}
+test_restore_flow_order() {
+    _flow_spies; dp_cf_ready() { return 0; }
+    ANSWERS=$(printf 'file\n%s\nKEY\nyes\nyes\ntool users system firewall db tunnel' "$T/b.gpg")
+    sb_restore_flow
+    assert_eq "open $T/b.gpg KEY hostname tool users system firewall db tunnel" "$(paste -sd' ' "$T/calls")" "order"
+    assert_contains "$(cat "$T/ui.log")" "oldbox" "summary names the old server"
+    assert_contains "$(cat "$T/ui.log")" "TEXT What's left" "to-do shown"
+}
+test_restore_flow_used_server_needs_yes() {
+    _flow_spies; sb_server_in_use() { return 0; }
+    ANSWERS=$(printf 'file\n%s\nKEY\nyes\nno' "$T/b.gpg")
+    sb_restore_flow
+    assert_eq "open $T/b.gpg KEY" "$(paste -sd' ' "$T/calls")" "nothing restored"
+}
+test_restore_flow_used_server_saves_first() {
+    _flow_spies; sb_server_in_use() { return 0; }
+    ANSWERS=$(printf 'file\n%s\nKEY\nyes\nyes\nyes\ntool' "$T/b.gpg")
+    sb_restore_flow
+    assert_eq "open $T/b.gpg KEY save hostname tool" "$(paste -sd' ' "$T/calls")" "saved, then restored"
+}
+test_restore_flow_wrong_key_asks_again() {
+    _flow_spies; echo fail1 >"$T/open.count"
+    ANSWERS=$(printf 'file\n%s\nBAD\nGOOD\nyes\nno\ntool' "$T/b.gpg")
+    sb_restore_flow
+    assert_contains "$(cat "$T/ui.log")" "wrong key or damaged file" "said"
+    assert_contains "$(paste -sd' ' "$T/calls")" "open $T/b.gpg GOOD" "second key used"
+}
+test_restore_flow_unticked_part_skipped() {
+    _flow_spies
+    ANSWERS=$(printf 'file\n%s\nKEY\nyes\nyes\nusers' "$T/b.gpg")
+    sb_restore_flow
+    assert_eq "open $T/b.gpg KEY hostname users" "$(paste -sd' ' "$T/calls")" "only users"
+}
+
+test_restore_flow_hostname_answer_reaches_tool_step() {
+    _flow_spies; unset -f sb_restore_hostname; source /src/lib/modules/48-backup/restore.sh
+    sb_restore_tool() { echo "tool host_taken=$SB_HOST_TAKEN" >>"$T/calls"; }
+    ANSWERS=$(printf 'file\n%s\nKEY\nyes\nno\ntool' "$T/b.gpg")
+    sb_restore_flow
+    assert_contains "$(cat "$T/calls")" "tool host_taken=no" "tool step saw the answer"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

@@ -242,5 +242,8 @@ test_notags_docker() {
     assert_notags /src/lib/modules/44-docker/disk.sh "Docker disk" "Disk usage"
     assert_notags /src/lib/modules/44-docker/logs.sh "Log limits"
 }
+test_notags_backup() {
+    assert_notags /src/lib/modules/48-backup/menu.sh "Server backup" "Restore from" "Restore: parts"
+}
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
