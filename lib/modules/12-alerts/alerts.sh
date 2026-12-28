@@ -16,9 +16,12 @@ AL_INTERVAL=2                                   # minutes
 
 # setting = default                 (kept in $AL_CONF, edited from the Alerts menu)
 AL_KEYS=(A_DISK A_RAM A_CPU A_SWAP A_SERVICE A_SSHLOGIN A_SSHFAIL A_REBOOT A_OOM A_UPDATES A_URLS
-         DISK_PCT RAM_FREE_PCT LOAD_PER_CORE SWAP_PCT SSHFAIL_COUNT REPEAT_HOURS DAILY_REPORT URLS)
+         A_DOCKER A_FORECAST
+         DISK_PCT RAM_FREE_PCT LOAD_PER_CORE SWAP_PCT SSHFAIL_COUNT REPEAT_HOURS DAILY_REPORT URLS
+         FORECAST_DAYS RESTORE_TEST)
 alerts_defaults() {
     A_DISK=1 A_RAM=1 A_CPU=1 A_SWAP=0 A_SERVICE=1 A_SSHLOGIN=1 A_SSHFAIL=1 A_REBOOT=1 A_OOM=1 A_UPDATES=1 A_URLS=1
+    A_DOCKER=1 A_FORECAST=1 FORECAST_DAYS=14 RESTORE_TEST="Sun 05:00"
     DISK_PCT=90 RAM_FREE_PCT=10 LOAD_PER_CORE=2 SWAP_PCT=80 SSHFAIL_COUNT=50 REPEAT_HOURS=6
     DAILY_REPORT="08:00" URLS=""
 }
@@ -35,6 +38,8 @@ alerts_load() {
             LOAD_PER_CORE) [[ $v =~ ^[0-9]{1,2}(\.[0-9])?$ ]] && LOAD_PER_CORE=$v ;;
             DAILY_REPORT) [[ -z $v || $v =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && DAILY_REPORT=$v ;;
             URLS)         [[ $v =~ ^[A-Za-z0-9:/._?=\&%~+@#\ -]*$ ]] && URLS=$v ;;
+            FORECAST_DAYS) [[ $v =~ ^[0-9]{1,3}$ ]] && (( 10#$v >= 1 && 10#$v <= 365 )) && FORECAST_DAYS=$(( 10#$v )) ;;
+            RESTORE_TEST) [[ $v == off || $v =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && RESTORE_TEST=$v ;;
         esac
     done <"$AL_CONF"
 }
@@ -182,6 +187,7 @@ $(tg_html <<<"$text")
 }
 _al_check_on() { # is the check that owns this key enabled?
     case $1 in
+        disk-forecast-*) (( A_FORECAST )) ;; ct-*|docker-down) (( A_DOCKER )) ;;
         disk-*) (( A_DISK )) ;; ram) (( A_RAM )) ;; cpu) (( A_CPU )) ;; swap) (( A_SWAP )) ;;
         svc-*) (( A_SERVICE )) ;; secupd|reboot) (( A_UPDATES )) ;; url-*) (( A_URLS )) ;;
         *) return 1 ;;
