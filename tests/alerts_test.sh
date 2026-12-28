@@ -595,4 +595,51 @@ test_daily_report_sends_morning_report() {
     assert_eq "$(date +%F)" "$(cat "$AL_STATE/daily_sent")" "once a day"
 }
 
+# --- Task 8: menus ----------------------------------------------------------------------
+test_restore_menu_sets_time() {
+    alerts_load
+    ANSWERS=$'when\nTue 04:30\n<cancel>' alerts_restore_menu
+    alerts_load; assert_eq "Tue 04:30" "$RESTORE_TEST" "saved"
+    assert_true "start remembered" test -s "$AL_STATE/restore_test_at"
+    assert_false "not due right away" rt_due
+}
+test_restore_menu_rejects_bad_time() {
+    alerts_load
+    ANSWERS=$'when\nSunday\n<cancel>' alerts_restore_menu
+    assert_contains "$(cat "$T/ui.log")" "Day HH:MM" "explains"
+    alerts_load; assert_eq "Sun 05:00" "$RESTORE_TEST" "unchanged"
+}
+test_restore_menu_off() {
+    alerts_load
+    ANSWERS=$'when\noff\n<cancel>' alerts_restore_menu
+    alerts_load; assert_eq off "$RESTORE_TEST" "off"
+}
+test_restore_menu_shows_last_and_runs_now() {
+    alerts_load; echo "2026-12-27 05:00 OK 1 database" >"$STATE_DIR/restore-test-last"
+    _rt_work_cmd() { echo working; }
+    ANSWERS=$'run\n<cancel>' alerts_restore_menu
+    assert_contains "$(cat "$T/ui.log")" "Last result: 2026-12-27 05:00 OK 1 database" "header"
+    assert_contains "$(cat "$T/ui.log")" "Runs only while alerts are ON." "note"
+    assert_contains "$(cat "$T/ui.log")" "MSG Restore test" "result shown"
+}
+test_choose_saves_new_ticks() {
+    alerts_load
+    ANSWERS="A_DISK" alerts_choose
+    alerts_load; assert_eq 0 "$A_DOCKER" "docker off"; assert_eq 0 "$A_FORECAST" "forecast off"; assert_eq 1 "$A_DISK" "disk on"
+    assert_contains "$(cat "$T/check.args")" "A_DOCKER" "listed"
+    assert_contains "$(cat "$T/ui.log")" "Checks run only while alerts are ON." "note"
+}
+test_limits_forecast_days_range() {
+    alerts_load
+    ANSWERS=$'FORECAST_DAYS\n400\nFORECAST_DAYS\n30\n<cancel>' alerts_limits
+    assert_contains "$(cat "$T/ui.log")" "Use a number from 1 to 365" "range"
+    alerts_load; assert_eq 30 "$FORECAST_DAYS" "saved"
+}
+test_alerts_menu_lists_restore_test() {
+    command() { [[ $2 == curl ]] && return 0; builtin command "$@"; }
+    ANSWERS="" alerts_menu
+    assert_contains "$(cat "$T/menu.args")" "Restore test - weekly proof backups restore (now: Sun 05:00)" "item"
+    assert_contains "$(cat "$T/menu.args")" "Daily report - what needs doing, each day (now: 08:00)" "daily"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
