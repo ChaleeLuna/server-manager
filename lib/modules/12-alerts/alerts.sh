@@ -331,6 +331,7 @@ alerts_run() {
     AL_SEEN=(); AL_REPORT=()
     alerts_checks "$since"
     _al_resolve
+    if declare -F rt_due >/dev/null && rt_due; then rt_start; AL_REPORT+=("restore test started"); fi
     alerts_daily_report
     echo "$now" >"$AL_STATE/last_run"
     (( ${#AL_REPORT[@]} )) || AL_REPORT=("all good - nothing to send")

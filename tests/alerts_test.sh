@@ -323,4 +323,181 @@ test_disk_overview_shows_forecast() {
     assert_contains "$(cat "$T/ui.log")" "full in ~16 days" "line"
 }
 
+# --- Task 6: weekly restore test ----------------------------------------------------------
+# A fake PostgreSQL: databases live in $T/dbs (one name a line); answers from TABLES / ROWS.
+_pg() {
+    mkdir -p "$DB_DIR"; touch "$DB_COMPOSE"
+    _rt_free_bytes() { echo "${FREE:-999999999999}"; }
+    printf '%s\n' "$@" >"$T/dbs"
+    printf '215; 1259 16390 TABLE public a postgres\n216; 1259 16391 TABLE public b postgres\n217; 1259 16392 TABLE public c postgres\n3000; 0 16390 TABLE DATA public a postgres\n' >"$T/list"
+    _docker_reply() {
+        local sql
+        case "$*" in
+            "info -f"*)                    echo "$T" ;;
+            "inspect -f {{.State.Health.Status}}"*) echo healthy ;;
+            *" pg_restore --list"*)        cat "$T/list" ;;
+            *" pg_restore -U"*)            return "${PGR_RC:-0}" ;;
+            *" psql "*)
+                sql=$(cat "$T/last_stdin")
+                case $sql in
+                    "SELECT datname FROM pg_database WHERE NOT"*) cat "$T/dbs" ;;
+                    "SELECT 1 FROM pg_database WHERE datname = "*)
+                        local n=${sql#*datname = \'}; n=${n%%\'*}; grep -qx "$n" "$T/dbs" && echo 1 ;;
+                    "CREATE DATABASE "*) local n=${sql#CREATE DATABASE }; echo "${n%;}" >>"$T/dbs" ;;
+                    "DROP DATABASE "*)   local n=${sql#DROP DATABASE }; n=${n%% *}; sed -i "/^$n\$/d" "$T/dbs" ;;
+                    *pg_tables*)         echo "${TABLES:-3}" ;;
+                    ANALYZE*)            echo "${ROWS:-1}" ;;
+                esac ;;
+        esac
+        return 0
+    }
+}
+_dump() { truncate -s "${2:-1000}" "$DB_BACKUP_DIR/${1}_2026-12-27_030000.dump"; }
+_rt_out() { cat "$STATE_DIR/restore-test-last" 2>/dev/null; }
+
+test_rt_due_not_on_first_enable() {
+    alerts_load
+    assert_false "not due" rt_due
+    assert_true "marker written" test -s "$AL_STATE/restore_test_at"
+}
+test_rt_due_after_set_time() {
+    alerts_load; RESTORE_TEST="$(date -d yesterday +%a) 00:00"
+    date -d '-8 days' +%s >"$AL_STATE/restore_test_at"
+    assert_true "due" rt_due
+}
+test_rt_not_due_twice_a_week() {
+    alerts_load; RESTORE_TEST="$(date -d yesterday +%a) 00:00"
+    date +%s >"$AL_STATE/restore_test_at"
+    assert_false "not again" rt_due
+}
+test_rt_not_due_before_the_time_today() {
+    alerts_load; RESTORE_TEST="$(date +%a) 23:59"
+    date -d '-2 days' +%s >"$AL_STATE/restore_test_at"
+    [[ $(date +%H:%M) == 23:59 ]] && return 0
+    assert_false "later today" rt_due
+}
+test_rt_off_never_due() {
+    alerts_load; RESTORE_TEST=off; echo 0 >"$AL_STATE/restore_test_at"
+    assert_false "off" rt_due
+}
+test_rt_ok_two_databases() {
+    _pg shop blog; _dump shop; _dump blog
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" " OK 2 databases" "ok"
+    assert_eq "" "$(_tg)" "no message when all is well"
+    assert_eq "shop
+blog" "$(cat "$T/dbs")" "test copies dropped"
+}
+test_rt_table_count_mismatch_fails() {
+    TABLES=2; _pg shop; _dump shop
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" " FAILED shop - 2 of 3 tables" "recorded"
+    assert_contains "$(_tg)" "Restore test FAILED: shop - 2 of 3 tables. The backups may not be usable." "told"
+}
+test_rt_empty_tables_fail() {
+    ROWS=0; _pg shop; _dump shop
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" "FAILED shop - every table is empty" "empty"
+}
+test_rt_always_drops_test_db() {
+    PGR_RC=1; _pg shop; _dump shop
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" "FAILED shop - pg_restore failed" "failed"
+    assert_contains "$(cat "$T/stdin.log")" "DROP DATABASE smtest_shop" "dropped"
+    assert_eq "" "$(cat "$STATE_DIR/restore-test-made" 2>/dev/null)" "nothing left to remember"
+}
+test_rt_too_big_skipped() {
+    _pg shop; _dump shop 5368709121
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" "SKIPPED" "skipped"
+    assert_contains "$(_rt_out)" "shop - too big to test weekly" "why"
+    assert_not_contains "$(cat "$T/stdin.log" 2>/dev/null)" "CREATE DATABASE" "nothing made"
+}
+test_rt_low_disk_skipped() {
+    _pg shop; _dump shop 1000
+    FREE=$(( 2 * 1000 + 524288000 - 1 )) rt_work >/dev/null
+    assert_contains "$(_rt_out)" "shop - not enough free disk" "skipped"
+}
+test_rt_skips_are_listed_with_ok() {
+    _pg shop blog; _dump shop; _dump blog 5368709121
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" " OK 1 database; skipped: blog - too big to test weekly" "both"
+}
+test_rt_never_drops_foreign_smtest() {
+    _pg shop smtest_shop; _dump shop
+    rt_work >/dev/null
+    assert_not_contains "$(cat "$T/stdin.log" 2>/dev/null)" "DROP DATABASE" "not dropped"
+    assert_contains "$(_rt_out)" "shop - a database named smtest_shop already exists" "said"
+    assert_contains "$(cat "$T/dbs")" "smtest_shop" "still there"
+}
+test_rt_drops_own_leftover_first() {
+    _pg shop smtest_shop; _dump shop; echo smtest_shop >"$STATE_DIR/restore-test-made"
+    rt_work >/dev/null
+    local log; log=$(grep -E "^(CREATE|DROP) DATABASE" "$T/stdin.log")
+    assert_eq "DROP DATABASE smtest_shop WITH (FORCE);
+CREATE DATABASE smtest_shop;
+DROP DATABASE smtest_shop WITH (FORCE);" "$log" "leftover dropped first"
+    assert_contains "$(_rt_out)" " OK 1 database" "ok"
+}
+test_rt_refuses_non_smtest_name() {
+    _pg shop; echo shop >"$STATE_DIR/restore-test-made"
+    assert_false "refused" _rt_drop shop
+    assert_not_contains "$(cat "$T/stdin.log" 2>/dev/null)" "DROP" "nothing sent"
+}
+test_rt_long_db_name() {
+    local d; d=$(printf 'a%.0s' {1..63})
+    local n; n=$(_rt_test_name "$d")
+    assert_eq 63 "${#n}" "63 chars"; assert_true "valid" db_valid_name "$n"
+}
+_sb_fake() { # <parts in manifest> <folders made>
+    SB_PARTS=$1 SB_MADE=$2
+    sb_key_have() { return 0; }
+    sb_local_list() { echo web-2026-12-27_0330.tar.gz.gpg; }
+    mkdir -p "${SB_KEY%/*}"; echo key >"$SB_KEY"
+    sb_open() { echo "PARTS=$SB_PARTS" >"$3/manifest"; local p; for p in $SB_MADE; do mkdir -p "$3/$p"; done; echo "$3" >"$T/sb_dir"; }
+}
+test_rt_server_backup_ok() {
+    _sb_fake "tool users" "tool users"
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" " OK server backup" "ok"
+    assert_false "temp folder gone" test -d "$(cat "$T/sb_dir")"
+}
+test_rt_server_backup_missing_part() {
+    _sb_fake "tool users" "tool"
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" "FAILED server backup - part users missing" "failed"
+}
+test_rt_server_backup_wrong_key() {
+    _sb_fake "tool" "tool"; sb_open() { SB_REASON="wrong key or damaged file"; return 1; }
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" "FAILED server backup - wrong key or damaged file" "failed"
+}
+test_rt_nothing_to_test_sends_nothing() {
+    rt_work >/dev/null
+    assert_eq "" "$(_rt_out)" "no result"; assert_eq "" "$(_tg)" "no message"
+}
+test_rt_timeout_recorded() {
+    _rt_work_cmd() { return 124; }
+    rt_cli >/dev/null
+    assert_contains "$(_rt_out)" " FAILED took longer than 2 hours" "recorded"
+    assert_contains "$(_tg)" "Restore test FAILED: took longer than 2 hours." "told"
+}
+test_rt_cli_runs_the_work_with_timeout() {
+    rt_cli >/dev/null
+    assert_contains "$(cat "$T/timeout.log")" "timeout 7200 /bin/bash /src/server-manager.sh --restore-test-work" "timeout"
+}
+test_rt_second_run_refused_while_locked() {
+    ( flock 9; sleep 3 ) 9>>"$STATE_DIR/restore-test.lock" & sleep 0.3
+    assert_eq "a restore test is already running" "$(rt_cli)" "refused"
+    assert_eq "" "$(cat "$T/timeout.log")" "not started"
+    wait
+}
+test_rt_alerts_run_starts_it_when_due() {
+    _only; RESTORE_TEST="$(date -d yesterday +%a) 00:00"; alerts_save
+    date -d '-8 days' +%s >"$AL_STATE/restore_test_at"
+    _rt_spawn() { echo spawn >>"$T/spawn.log"; }
+    alerts_run >/dev/null; alerts_run >/dev/null
+    assert_eq 1 "$(wc -l <"$T/spawn.log")" "started once"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
