@@ -297,4 +297,11 @@ test_update_question_is_short() {
 }
 
 # run only when executed (tests/e2e_github.sh sources this file for its helpers)
+test_foreign_entry_knows_the_template_folder() {
+    BASE_DIR=$T/tool; mkdir -p "$BASE_DIR"/{lib,docs,repository-template,.github}; touch "$BASE_DIR/server-manager.sh"
+    assert_eq "" "$(selfupdate_foreign_entry)" "only the tool"
+    mkdir "$BASE_DIR/other"
+    assert_eq other "$(selfupdate_foreign_entry)" "still finds others"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
