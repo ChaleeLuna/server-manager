@@ -1010,7 +1010,7 @@ test_create_app_job_that_never_reached_the_tool() {
 test_create_app_online_failure_is_told() {
     _gh_stub; _fake_deploy() { mkdir -p "$DP_SRV/shop"; ln -sfn x "$DP_SRV/shop/current"; echo "==> Running, but going online FAILED: Invalid API Token" >"$STATE_DIR/deploy-shop.log"; printf 'now\tshop\tabc1234\tOK\turl\n' >>"$DP_HISTORY"; }
     ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 1 $? "fails"
-    assert_contains "$(cat "$T/ui.log")" "Invalid API Token" "why"; assert_contains "$(cat "$T/ui.log")" "Deploy now" "how to go on"
+    assert_contains "$(cat "$T/ui.log")" "Invalid API Token" "why"; assert_contains "$(cat "$T/ui.log")" "Deploy > Deploy again" "how to go on"
 }
 test_create_app_private_needs_login() {
     _gh_stub; dp_ts_installed() { return 0; }; dp_ts_dnsname() { return 1; }
@@ -1039,6 +1039,12 @@ test_create_app_says_why_on_the_run_screen() {
     ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 1 $? "gives up in the end"
     assert_contains "$(cat "$T/out")" "STOPPED: GitHub repo: the repo was made" "on the run screen"
     assert_contains "$(cat "$T/ui.log")" "GitHub said 403: Resource not accessible" "GitHub's reason is kept"
+}
+
+test_menu_calls_it_deploy_again() {
+    ui_menu() { printf '%s\n' "$@" >>"$T/menu.log"; return 1; }
+    dp_menu; assert_contains "$(cat "$T/menu.log")" "Deploy again - " "menu item"
+    assert_eq "" "$(grep -rn "Deploy now" /src/lib)" "old name is gone"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

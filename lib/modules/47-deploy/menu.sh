@@ -17,7 +17,7 @@ dp_menu() {
         c=$(UI_NOTAGS=1 ui_menu "Deploy" "$(dp_menu_header)
 Push to GitHub -> the app's runner here -> --deploy -> online + Telegram" \
             apps     "Apps - add, edit, remove web apps" \
-            now      "Deploy now - deploy an app again from this server" \
+            now      "Deploy again - after changing .env or settings, or to retry" \
             rollback "Rollback - go back to an earlier version of an app" \
             logs     "Logs - deploy history, last deploy output, app logs" \
             cf       "Cloudflare - API token, tunnel, quick test link" \
@@ -81,7 +81,7 @@ dp_apps_menu() {
 
 dp_deploy_now_menu() {
     local a
-    a=$(dp_pick_app "Deploy now" "Deploys the code the app's runner last checked out") || return
+    a=$(dp_pick_app "Deploy again" "Uses the code already on this server. New code: push, it deploys by itself") || return
     run_visible "Deploy $a" dp_deploy "$a"
 }
 

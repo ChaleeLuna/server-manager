@@ -90,7 +90,7 @@ Database:    $([[ -n $want_db ]] && dp_db_name "$APP_NAME" || echo none)" || ret
 
     if ! run_visible "Create $APP_NAME" _dp_create_run "$template"; then
         text="After fixing it, use Create app with the same name: it continues where it stopped."
-        _dp_was_deployed "$APP_NAME" && text="It is deployed. After fixing it, use: Deploy > Deploy now."
+        _dp_was_deployed "$APP_NAME" && text="It is deployed. After fixing it, use: Deploy > Deploy again."
         ui_msg "$t" "$APP_NAME is not finished: $DP_REASON
 
 Nothing was deleted. $text"
