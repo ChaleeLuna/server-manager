@@ -18,11 +18,25 @@ HOW A DEPLOY WORKS
   "Deploy FAILED ... rolled back". A failed build leaves the
   old version running.
 
+A NEW PROJECT IN ONE GO
+  Apps > Create app makes a private GitHub repo from a
+  template (React + FastAPI or React + Node.js), its database,
+  runner and first deploy, and puts a Hello World page online.
+  Then git clone it on your computer and go on from there.
+  Ready first: PostgreSQL (Database menu) if you want one, and
+  Cloudflare connected or Tailscale logged in.
+  It asks for a GitHub fine-grained token each time and never
+  saves it. The token can manage all your repos: keep it in a
+  password manager and give it an end date.
+  Stopped half way? Create app with the same name goes on.
+  Remove app never deletes the GitHub repo.
+
 STARTING FROM THE TEMPLATE
-  A React + FastAPI repo that needs no editing to deploy:
+  The same by hand, without a token:
   1. GitHub: New repository, Repository template:
-     web-app-template. Name it with small letters, digits
-     and - (e.g. shop): the name is also the app's name.
+     web-app-template or web-app-template-node. Name it with
+     small letters, digits and - (e.g. shop): the name is also
+     the app's name.
   2. Here: Apps > Add app, item From template.
   3. Push to main.
   AGENTS.md in the repo tells an AI how to work on it.

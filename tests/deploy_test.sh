@@ -895,4 +895,136 @@ test_networks_real_failure_is_reported() {
     dp_ensure_networks; assert_eq 1 $? "fails"; assert_contains "$DP_REASON" "could not create" "reason"
 }
 
+# --- Create app: repo on GitHub + first deploy ----------------------------------------------
+# _gh_stub  - a small GitHub: $T/repo exists once the repo was made; _gh_override answers first
+_gh_stub() {
+    _gh_override() { return 1; }
+    _curl_reply() {
+        local m=GET url a prev=""
+        for a in "$@"; do [[ $prev == -X ]] && m=$a; prev=$a; [[ $a == https://* ]] && url=$a; done
+        url=${url#https://api.github.com}
+        [[ " $* " == *" --data @- "* ]] && cat >"$T/body"
+        echo "$m $url $(cat "$T/body" 2>/dev/null)" >>"$T/gh.log"; rm -f "$T/body"
+        _gh_override "$m" "$url" && return 0
+        case "$m $url" in
+            "GET /user") printf '{"login":"me"}\n200' ;;
+            "GET /repos/me/shop") if [[ -f $T/repo ]]; then printf '{"full_name":"me/shop","template_repository":{"full_name":"%s"}}\n200' "$(cat "$T/repo")"
+                                  else printf '{"message":"Not Found"}\n404'; fi ;;
+            "GET /repos/ChaleeLuna/"*) printf '{"is_template":true}\n200' ;;
+            "POST /repos/ChaleeLuna/"*/generate) url=${url#/repos/}; echo "${url%/generate}" >"$T/repo"; printf '{"full_name":"me/shop"}\n201' ;;
+            "GET /repos/me/shop/branches/main") printf '{"name":"main"}\n200' ;;
+            "POST /repos/me/shop/actions/runners/registration-token") printf '{"token":"REGTOKEN"}\n201' ;;
+            "GET /repos/me/shop/actions/workflows/deploy.yml/runs"*) printf '{"workflow_runs":[{"status":"queued","conclusion":null}]}\n200' ;;
+            PUT*) printf '\n204' ;;
+            *) printf '{}\n200' ;;
+        esac
+    }
+    dp_runner_state() { [[ -f $T/runner.on ]] && echo running || echo "not installed"; }
+    # the runner picks the waiting job up and deploys
+    dp_runner_install() { echo "runner $*" >>"$T/calls"; touch "$T/runner.on"; _fake_deploy; }
+    _fake_deploy() { mkdir -p "$DP_SRV/shop/releases/r1"; ln -sfn "$DP_SRV/shop/releases/r1" "$DP_SRV/shop/current"
+        printf '==> Building\n==> OK: url\n' >"$STATE_DIR/deploy-shop.log"; printf 'now\tshop\tabc1234\tOK\turl\n' >>"$DP_HISTORY"; }
+    dp_reachable() { return 0; }
+}
+_gh_log() { cat "$T/gh.log" 2>/dev/null; }
+
+test_create_app_does_everything() {
+    _gh_stub; _cf_ready_stub; dp_cf_zone_for() { echo z1; }
+    db_need_running() { return 0; }; db_create_user() { printf 'PW12345678'; }
+    ANSWERS=$'shop\nghp_SECRETTOKEN\nnode\npublic\nshop.example.com\nyes\nyes'
+    dp_create_app; assert_eq 0 $? "ok"
+    assert_true conf dp_app_load shop
+    assert_eq "me/shop main frontend 8080 /api/health" "$APP_REPO $APP_BRANCH $APP_SERVICE $APP_PORT $APP_HEALTH_PATH" "settings"
+    assert_eq "public shop.example.com shop" "$APP_MODE $APP_HOST $APP_DB" "online and database"
+    assert_contains "$(_gh_log)" "POST /repos/ChaleeLuna/web-app-template-node/generate" "chosen template"
+    assert_contains "$(_gh_log)" '"private":true' "private repo"
+    assert_contains "$(_gh_log)" "PUT /repos/me/shop/vulnerability-alerts" "alerts on"
+    assert_eq "runner shop REGTOKEN" "$(cat "$T/calls")" "runner"
+    assert_contains "$(cat "$T/ui.log")" "https://shop.example.com" "address"
+    assert_contains "$(cat "$T/ui.log")" "git clone https://github.com/me/shop.git" "clone line"
+}
+test_create_app_never_leaks_the_token() {
+    _gh_stub; ANSWERS=$'shop\nghp_SECRETTOKEN\nfastapi\nnone\nno\nyes'
+    dp_create_app >"$T/out"; assert_true made dp_app_load shop
+    assert_eq "" "$(grep -rl SECRETTOKEN "$T" | grep -v '/answers$')" "in no file, log or command line"
+    assert_eq "" "${DP_GH_TOKEN:-}" "forgotten"
+}
+test_create_app_no_confirm_makes_nothing() {
+    _gh_stub; db_need_running() { return 0; }; db_create_user() { echo made >>"$T/calls"; printf x; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nnone\nyes\nno'
+    dp_create_app; assert_eq 1 $? "stopped"
+    assert_not_contains "$(_gh_log)" "POST" "nothing on GitHub"; assert_eq "" "$(dp_list_apps)" "nothing here"
+    assert_false "no database" test -e "$T/calls"
+}
+test_create_app_bad_token() {
+    _gh_stub; _gh_override() { printf '{"message":"Bad credentials"}\n401'; }
+    ANSWERS=$'shop\nghp_T'; dp_create_app; assert_eq 1 $? "stops"
+    assert_contains "$(cat "$T/ui.log")" "expired" "says why"; assert_eq "" "$(dp_list_apps)" "nothing saved"
+}
+test_create_app_names_the_missing_permission() {
+    _gh_stub
+    _gh_override() { [[ $2 == */registration-token ]] || return 1
+        printf 'HTTP/2 403\r\nX-Accepted-GitHub-Permissions: administration=write\r\n' >"$DP_GH_HEADERS"; printf '{"message":"Resource not accessible"}\n403'; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 1 $? "stops"
+    assert_contains "$(cat "$T/ui.log")" "administration=write" "which"
+    assert_contains "$(cat "$T/ui.log")" "same name" "how to go on"
+    assert_true "settings kept" dp_app_load shop
+}
+test_create_app_continues_where_it_stopped() {
+    _gh_stub; _mkapp shop none "" 8080; echo ChaleeLuna/web-app-template >"$T/repo"
+    ANSWERS=$'shop\nyes\nghp_T'; dp_create_app >"$T/out"; assert_eq 0 $? "finishes"
+    assert_not_contains "$(_gh_log)" "/generate" "repo not made twice"; assert_eq "runner shop REGTOKEN" "$(cat "$T/calls")" "goes on"
+}
+test_create_app_refuses_a_deployed_app() {
+    _gh_stub; _mkapp shop none "" 8080; _fake_deploy
+    ANSWERS=$'shop\n<cancel>'; dp_create_app; assert_eq 1 $? "stops"
+    assert_contains "$(cat "$T/ui.log")" "already exists" "why"; assert_eq "" "$(_gh_log)" "GitHub not asked"
+}
+test_create_app_refuses_someone_elses_repo() {
+    _gh_stub; echo other/thing >"$T/repo"
+    ANSWERS=$'shop\nghp_T'; dp_create_app; assert_eq 1 $? "stops"
+    assert_contains "$(cat "$T/ui.log")" "not made from" "why"; assert_eq "" "$(dp_list_apps)" "nothing saved"
+}
+test_create_app_starts_a_run_when_none_waits() {
+    _gh_stub; dp_runner_install() { touch "$T/runner.on"; }
+    _gh_override() { case "$1 $2" in
+        "GET "*/deploy.yml/runs*) printf '{"workflow_runs":[]}\n200' ;;
+        "POST "*/dispatches) _fake_deploy; printf '{}\n200' ;;
+        *) return 1 ;; esac; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 0 $? "deployed"
+    assert_contains "$(_gh_log)" 'dispatches {"ref":"main"}' "started"
+}
+test_create_app_failed_deploy_is_a_failure() {
+    _gh_stub; _fake_deploy() { echo "FAILED: build failed" >"$STATE_DIR/deploy-shop.log"; printf 'now\tshop\tabc1234\tBUILD-FAILED\tbuild failed\n' >>"$DP_HISTORY"; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 1 $? "fails"
+    assert_contains "$(cat "$T/ui.log")" "build failed" "why"; assert_not_contains "$(cat "$T/ui.log")" "git clone" "no success screen"
+}
+test_create_app_job_that_never_reached_the_tool() {
+    _gh_stub; dp_runner_install() { touch "$T/runner.on"; }
+    _gh_override() { [[ $2 == */deploy.yml/runs* ]] || return 1
+        if [[ -f $T/asked ]]; then printf '{"workflow_runs":[{"status":"completed","conclusion":"failure","html_url":"https://github.com/me/shop/actions/runs/7"}]}\n200'
+        else touch "$T/asked"; printf '{"workflow_runs":[{"status":"queued"}]}\n200'; fi; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 1 $? "fails, does not hang"
+    assert_contains "$(cat "$T/ui.log")" "actions/runs/7" "where to look"
+}
+test_create_app_online_failure_is_told() {
+    _gh_stub; _fake_deploy() { mkdir -p "$DP_SRV/shop"; ln -sfn x "$DP_SRV/shop/current"; echo "==> Running, but going online FAILED: Invalid API Token" >"$STATE_DIR/deploy-shop.log"; printf 'now\tshop\tabc1234\tOK\turl\n' >>"$DP_HISTORY"; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 1 $? "fails"
+    assert_contains "$(cat "$T/ui.log")" "Invalid API Token" "why"; assert_contains "$(cat "$T/ui.log")" "Deploy now" "how to go on"
+}
+test_create_app_private_needs_login() {
+    _gh_stub; dp_ts_installed() { return 0; }; dp_ts_dnsname() { return 1; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nprivate'; dp_create_app; assert_eq 1 $? "stops"
+    assert_contains "$(cat "$T/ui.log")" "Tailscale > Log in" "what to do"; assert_not_contains "$(_gh_log)" "POST" "nothing made"
+}
+test_create_app_sets_the_tool_folder() {
+    _gh_stub; SM_BASE_DIR=/srv/sm; ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'
+    dp_create_app >"$T/out"; assert_contains "$(_gh_log)" 'POST /repos/me/shop/actions/variables {"name":"SERVER_MANAGER_DIR","value":"/srv/sm"}' "variable"
+}
+test_create_app_offers_test_link_without_domain() {
+    _gh_stub; dp_quick_start() { echo https://x.trycloudflare.com; }
+    ANSWERS=$'shop\nghp_T\nfastapi\npublic\nno\nyes\nyes'; dp_create_app >"$T/out"
+    assert_contains "$(cat "$T/ui.log")" "https://x.trycloudflare.com" "link shown"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

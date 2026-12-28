@@ -6,6 +6,7 @@
 #  cloudflare.sh tunnel, routes, DNS, quick link       tailscale.sh serve
 #  online.sh     online / offline, URL                 release.sh  releases, build, health
 #  deploy.sh     deploy, rollback, lock, Telegram      runner.sh   GitHub runner, sudo rule
+#  github.sh     GitHub API for Create app            create.sh    Create app
 #  apps.sh       add / edit / remove apps              menu.sh     menus     help.sh help
 # =============================================================================
 source_module_files "$(dirname "${BASH_SOURCE[0]}")"

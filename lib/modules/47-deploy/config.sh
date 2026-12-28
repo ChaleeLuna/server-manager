@@ -16,6 +16,9 @@ DP_CFD_DIR="$CONF_DIR/cloudflared"
 DP_CFD_CT=server-manager-cloudflared
 DP_HISTORY="$STATE_DIR/deploy-history.log"
 DP_TEMPLATE_DIR=/opt/server-manager             # where the template's workflow looks for this tool
+DP_TEMPLATES=(                                  # key|template repo on GitHub|name in the menu
+    "fastapi|ChaleeLuna/web-app-template|React (Vite) + Python FastAPI"
+    "node|ChaleeLuna/web-app-template-node|React (Vite) + Node.js")
 DP_KEEP=5 DP_BUILD_TIMEOUT=1200 DP_WAIT=120 DP_POLL=3
 
 APP_KEYS=(APP_REPO APP_BRANCH APP_COMPOSE APP_SERVICE APP_PORT APP_MODE APP_HOST

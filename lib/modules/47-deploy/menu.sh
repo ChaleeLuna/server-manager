@@ -54,7 +54,7 @@ dp_pick_app() {
 dp_add_menu() {
     local c
     c=$(UI_NOTAGS=1 ui_menu "Add app" "Where does the repo come from?" \
-        template "From template - a repo made from the web app template" \
+        template "From template - a repo made from one of the web app templates" \
         other    "Other repo - answer every setting") || return
     case $c in
         template) dp_add_from_template ;;
@@ -66,10 +66,12 @@ dp_apps_menu() {
     local c a
     while :; do
         c=$(UI_NOTAGS=1 ui_menu "Apps" "$(dp_list_apps | grep -c .) app(s)" \
-            add    "Add app - a GitHub repo with docker-compose.prod.yml" \
+            create "Create app - new GitHub repo, database, first deploy, online" \
+            add    "Add app - a GitHub repo that already exists" \
             edit   "Edit app - branch, mode, address, .env, runner" \
             remove "Remove app - stop it and delete its settings") || return
         case $c in
+            create) dp_create_app ;;
             add)    dp_add_menu ;;
             edit)   a=$(dp_pick_app "Edit app") && dp_edit_app "$a" ;;
             remove) a=$(dp_pick_app "Remove app") && dp_remove_app "$a" ;;
