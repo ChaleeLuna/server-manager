@@ -6,7 +6,7 @@
 #   docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock \
 #     -v "$PWD:/src:ro" -v "$E2E:$E2E" -e E2E="$E2E" server-manager-test bash /src/tests/e2e_template.sh
 # shellcheck disable=SC1090,SC1091,SC2034
-set -u
+set -u; : "${E2E:?set it as shown above}"
 command -v docker >/dev/null || { apt-get update -qq && apt-get install -y -qq docker-cli docker-compose docker-buildx >/dev/null; } 2>&1 | tail -2
 
 source /src/lib/core.sh
