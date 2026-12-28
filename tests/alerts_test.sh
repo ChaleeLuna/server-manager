@@ -114,7 +114,7 @@ _ct() {
             "info "*)       [[ -z ${DOCKER_DOWN:-} ]] ;;
             "ps -a")        [[ -s $T/inspect ]] && awk '{print "id" NR}' "$T/inspect"; return 0 ;;
             "ps -q")        grep -c '|running|' "$T/inspect" | xargs seq 2>/dev/null | sed 's/^/id/'; return 0 ;;
-            "inspect "*)    (( ${INSPECT_RC:-0} )) && return "$INSPECT_RC"; cat "$T/inspect" ;;
+            "inspect "*)    cat "$T/inspect"; return "${INSPECT_RC:-0}" ;;
             *)              return 0 ;;
         esac
     }
@@ -640,6 +640,95 @@ test_alerts_menu_lists_restore_test() {
     ANSWERS="" alerts_menu
     assert_contains "$(cat "$T/menu.args")" "Restore test - weekly proof backups restore (now: Sun 05:00)" "item"
     assert_contains "$(cat "$T/menu.args")" "Daily report - what needs doing, each day (now: 08:00)" "daily"
+}
+
+# --- final review fixes -----------------------------------------------------------------
+# C1: under systemd the test runs as its own unit (not killed with the Alerts unit)
+test_fix_spawn_uses_systemd_run() {
+    has_systemd() { return 0; }
+    systemd-run() { echo "systemd-run $*" >>"$T/spawn.log"; }
+    _rt_spawn
+    assert_contains "$(cat "$T/spawn.log")" "systemd-run --unit=server-manager-restore-test --collect --quiet /bin/bash /src/server-manager.sh --restore-test" "own unit"
+}
+# I1: the child must not keep the Alerts lock (fd 9)
+test_fix_spawn_closes_alerts_lock() {
+    has_systemd() { return 1; }
+    setsid() { { [[ -e /proc/$BASHPID/fd/9 ]] && echo open || echo closed; } >>"$T/spawn.log"; }
+    exec 9>"$T/lk"
+    _rt_spawn; sleep 0.3
+    assert_eq closed "$(cat "$T/spawn.log")" "fd 9 closed"
+}
+# I3: alert files from before the _al_safe fix ("disk-__") are renamed, no false RESOLVED
+test_fix_old_keys_migrated() {
+    _only A_DISK; disk_usage_list() { echo "95 /"; }
+    printf "%s %s\nDisk / is 95%% full (limit 90%%). Free space: Disk Manager.\n" "$(date +%s)" "$(date +%s)" >"$AL_STATE/active/disk-__"
+    alerts_run >/dev/null
+    assert_not_contains "$(_tg)" "RESOLVED" "no false resolved"
+    assert_not_contains "$(_tg)" "PROBLEM" "not sent again"
+    assert_true "renamed" test -f "$AL_STATE/active/disk-_"
+    printf '1 1\nx\n' >"$AL_STATE/active/svc-a_"
+    _al_migrate_keys
+    assert_true "only once" test -f "$AL_STATE/active/svc-a_"
+}
+# I4: a container gone between ps and inspect is not "Docker is not running"
+test_fix_inspect_partial_is_not_docker_down() {
+    mkdir -p "$DB_DIR"; touch "$DB_COMPOSE"
+    _ct "/server-manager-postgres|running|false|0|false|healthy|0|unless-stopped" "/web|exited|false|1|false||0|always"
+    INSPECT_RC=1 _pass
+    assert_not_contains "$(_tg)" "Docker is not running" "no false docker-down"
+    assert_contains "$(_tg)" "Container web is down" "partial output used"
+}
+# I2: free disk is measured where PostgreSQL keeps its data, and the live size counts
+test_fix_free_disk_uses_live_db_size() {
+    _pg shop; _dump shop 1000
+    local sql_reply; _docker_reply_pg=$(declare -f _docker_reply)
+    eval "${_docker_reply_pg/_docker_reply/_docker_reply_inner}"
+    _docker_reply() { [[ $(cat "$T/last_stdin" 2>/dev/null) == "SELECT pg_database_size('shop');" && $* == *psql* ]] && { echo 12000000000; return 0; }; _docker_reply_inner "$@"; }
+    _rt_free_bytes() { echo "$1" >>"$T/free.args"; echo 10000000000; }
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" "shop - not enough free disk" "12 GB live db does not fit 10 GB"
+    assert_eq "$DB_DATA" "$(head -n1 "$T/free.args")" "measured on the PostgreSQL data folder"
+}
+# I5: a killed run drops its test copy at once, and test copies are not backed up
+test_fix_timeout_drops_test_copies() {
+    _pg shop smtest_shop; echo smtest_shop >"$STATE_DIR/restore-test-made"
+    _rt_work_cmd() { return 124; }
+    rt_cli >/dev/null
+    assert_contains "$(cat "$T/stdin.log")" "DROP DATABASE smtest_shop" "dropped"
+    assert_eq "" "$(cat "$STATE_DIR/restore-test-made")" "list cleared"
+}
+test_fix_db_backup_skips_test_copies() {
+    _pg shop smtest_shop; echo smtest_shop >"$STATE_DIR/restore-test-made"
+    db_backup_one() { echo "$1" >>"$T/dumped"; echo "$DB_BACKUP_DIR/${1}_x.dump"; }
+    db_backup_run >/dev/null 2>&1
+    assert_eq "shop" "$(cat "$T/dumped")" "only the real database"
+}
+test_fix_db_backup_keeps_real_smtest_db() {
+    _pg shop smtest_mine
+    db_backup_one() { echo "$1" >>"$T/dumped"; echo "$DB_BACKUP_DIR/${1}_x.dump"; }
+    db_backup_run >/dev/null 2>&1
+    assert_eq "shop
+smtest_mine" "$(cat "$T/dumped")" "a real smtest_ database is still backed up"
+}
+# I6: the server backup is opened next to the backups, with a space check, and cleaned
+test_fix_server_open_in_sb_dir() {
+    _sb_fake "tool" "tool"; mkdir -p "$SB_DIR"; truncate -s 1000 "$SB_DIR/web-2026-12-27_0330.tar.gz.gpg"
+    rt_work >/dev/null
+    assert_contains "$(cat "$T/sb_dir")" "$SB_DIR/.rt." "work folder next to the backups"
+    assert_eq "" "$(compgen -G "$SB_DIR/.rt.*")" "cleaned"
+}
+test_fix_server_open_needs_free_disk() {
+    _sb_fake "tool" "tool"; mkdir -p "$SB_DIR"; truncate -s 1000 "$SB_DIR/web-2026-12-27_0330.tar.gz.gpg"
+    _rt_sb_free_bytes() { echo 2999; }
+    rt_work >/dev/null
+    assert_contains "$(_rt_out)" "server backup - not enough free disk" "skipped"
+    assert_eq "" "$(cat "$T/sb_dir" 2>/dev/null)" "not opened"
+}
+test_fix_timeout_removes_open_backup() {
+    mkdir -p "$SB_DIR/.rt.abc/db"; echo secret >"$SB_DIR/.rt.abc/db/x.dump"
+    _rt_work_cmd() { return 124; }
+    rt_cli >/dev/null
+    assert_false "decrypted files gone" test -e "$SB_DIR/.rt.abc"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

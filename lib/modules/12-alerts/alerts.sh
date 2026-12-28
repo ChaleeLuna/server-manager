@@ -315,11 +315,24 @@ alerts_daily_report() {
     fi
 }
 
+# alert files from before v1.6.0 got one "_" too many at the end of their key (a here-string
+# newline): rename them once, so open problems stay open instead of a false RESOLVED
+_al_migrate_keys() {
+    [[ -f $AL_STATE/keys-v2 ]] && return 0
+    local f
+    for f in "$AL_STATE"/active/*_; do
+        [[ -f $f ]] || continue
+        if [[ -e ${f%_} ]]; then rm -f "$f"; else mv -f "$f" "${f%_}"; fi
+    done
+    : >"$AL_STATE/keys-v2"
+}
+
 # Entry point of the timer:  server-manager.sh --alerts-run
 alerts_run() {
     mkdir -p "$AL_STATE/active"; chmod 700 "$AL_STATE"
     exec 9>"$AL_STATE/lock"
     flock -n 9 || { echo "another check is still running"; return 0; }
+    _al_migrate_keys
     tg_load || { echo "Telegram is not set up (menu: Alerts)"; return 1; }
     alerts_load
     local now since

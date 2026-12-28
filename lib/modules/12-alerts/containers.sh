@@ -56,9 +56,13 @@ al_containers_check() {
     local ids out names=" " line n st restarting code oom health count policy safe k f
     ids=$(docker ps -a -q 2>/dev/null) || { _al_ct_docker_down; return 0; }
     if [[ -n $ids ]]; then
+        # inspect fails when one container went away after ps; then the rest is still
+        # printed: use it, keep the open alerts, and say "Docker down" only when it is
         # shellcheck disable=SC2086
-        out=$(docker inspect -f '{{.Name}}|{{.State.Status}}|{{.State.Restarting}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.HostConfig.RestartPolicy.Name}}' $ids 2>/dev/null) ||
-            { _al_ct_docker_down; return 0; }
+        if ! out=$(docker inspect -f '{{.Name}}|{{.State.Status}}|{{.State.Restarting}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.HostConfig.RestartPolicy.Name}}' $ids 2>/dev/null); then
+            docker_ready || { _al_ct_docker_down; return 0; }
+            _al_ct_keep_open
+        fi
     fi
     while IFS='|' read -r n st restarting code oom health count policy; do
         n=${n#/}

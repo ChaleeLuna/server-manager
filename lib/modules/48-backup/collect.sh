@@ -104,6 +104,7 @@ _sb_collect_db() {
     db_installed || return 1
     if [[ $(db_state) != healthy ]]; then SB_DB_NOTE="PostgreSQL not running"; return 1; fi
     dbs=$(db_list_dbs 2>/dev/null) || { SB_DB_NOTE="could not list the databases"; return 1; }
+    dbs=$(db_without_test_copies <<<"$dbs")
     # one dump, backup or restore of the Database at a time (the lock db_with_lock uses)
     exec 8>>"$STATE_DIR/db-backup.lock"
     if ! flock -w "${SB_DB_LOCK_WAIT:-600}" 8; then

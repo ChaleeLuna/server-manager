@@ -48,7 +48,16 @@ rt_start() {
     local m; m=$(_rt_marker); mkdir -p "${m%/*}"; date +%s >"$m"
     _rt_spawn
 }
-_rt_spawn() { ( setsid nohup /bin/bash "$BASE_DIR/server-manager.sh" --restore-test >/dev/null 2>&1 & ); }
+# Under systemd the test is its own unit: the Alerts unit is oneshot, and systemd kills what
+# is left in it when the pass ends. fd 9 (the Alerts lock) is never handed to the test.
+_rt_spawn() {
+    if has_systemd; then
+        systemd-run --unit=server-manager-restore-test --collect --quiet \
+            /bin/bash "$BASE_DIR/server-manager.sh" --restore-test 9>&- >/dev/null 2>&1
+    else
+        ( setsid nohup /bin/bash "$BASE_DIR/server-manager.sh" --restore-test 9>&- >/dev/null 2>&1 & )
+    fi
+}
 _rt_work_cmd() { timeout "$RT_TIMEOUT" /bin/bash "$BASE_DIR/server-manager.sh" --restore-test-work; }
 
 _rt_write() { mkdir -p "$STATE_DIR"; echo "$(date '+%F %H:%M') $1 $2" >"$(_rt_last_file)"; }
@@ -62,6 +71,7 @@ rt_cli() {
         _rt_work_cmd; rc=$?
         if (( rc == 124 )); then
             _rt_write FAILED "took longer than 2 hours"; _rt_tell "took longer than 2 hours"
+            _rt_after_kill
         fi
         rt_last
         exit "$rc"
@@ -79,21 +89,36 @@ _rt_drop() {
     _rt_forget "$1"
 }
 
-# free bytes where Docker keeps its data (the restored copy lands there)
-_rt_free_bytes() {
-    local root; root=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)
-    df -PB1 "${root:-/}" 2>/dev/null | awk 'NR == 2 {print $4}'
+# _rt_free_bytes <dir>  - free bytes on the disk of <dir>
+_rt_free_bytes() { df -PB1 "$1" 2>/dev/null | awk 'NR == 2 {print $4}'; }
+_rt_sb_free_bytes() { _rt_free_bytes "$SB_DIR"; }
+
+# _rt_after_kill  - a run stopped by the timeout: its test copies and the opened server
+# backup (decrypted files) are removed at once
+_rt_after_kill() {
+    local n
+    rm -rf -- "${SB_DIR:?}"/.rt.* 2>/dev/null
+    [[ -s $(_rt_made_file) ]] || return 0
+    declare -F db_installed >/dev/null && db_installed && [[ $(db_state) == healthy ]] || return 0
+    (
+        flock -w 600 9 || exit 0
+        for n in $(cat "$(_rt_made_file)"); do _rt_drop "$n"; done
+    ) 9>>"$STATE_DIR/db-backup.lock"
 }
 
 # _rt_db <db>  - prints why on failure / skip; 0 ok, 1 failed, 2 skipped
 _rt_db() {
-    local d=$1 f size free
+    local d=$1 f size free live need
     f=$(db_local_backups | grep -E "^${d}_${DB_STAMP_RE}\.dump$" | head -n1)
     [[ -n $f ]] || { echo "no local backup"; return 2; }
     f="$DB_BACKUP_DIR/$f"; size=$(stat -c %s "$f")
     (( size > RT_MAX_BYTES )) && { echo "too big to test weekly"; return 2; }
-    free=$(_rt_free_bytes)
-    [[ $free =~ ^[0-9]+$ ]] && (( free < 2 * size + RT_SPARE )) && { echo "not enough free disk"; return 2; }
+    # the copy lands where PostgreSQL keeps its data; a database is often several times its
+    # compressed dump, so the live size counts when it is bigger than 2 x the dump
+    live=$(db_sql 2>/dev/null <<<"SELECT pg_database_size('$d');"); [[ $live =~ ^[0-9]+$ ]] || live=0
+    need=$(( 2 * size > live ? 2 * size : live )); need=$(( need + RT_SPARE ))
+    free=$(_rt_free_bytes "$DB_DATA")
+    [[ $free =~ ^[0-9]+$ ]] && (( free < need )) && { echo "not enough free disk"; return 2; }
     (
         flock -w 600 9 || { echo "the Database was busy"; exit 2; }
         _rt_db_locked "$d" "$f"
@@ -127,9 +152,13 @@ _rt_db_locked() {
 
 # _rt_server  - open the newest local server backup and check its parts
 _rt_server() {
-    local f dir p rc=0
+    local f dir p rc=0 size free
     f=$(sb_local_list | head -n1)
-    dir=$(mktemp -d); chmod 700 "$dir"
+    # opened next to the backups (not /tmp, which may be RAM); needs room for the dumps in it
+    size=$(stat -c %s "$SB_DIR/$f" 2>/dev/null || echo 0); free=$(_rt_sb_free_bytes)
+    [[ $free =~ ^[0-9]+$ ]] && (( free < 3 * size )) && { echo "not enough free disk"; return 2; }
+    mkdir -p "$SB_DIR"; dir=$(mktemp -d "$SB_DIR/.rt.XXXXXX") || { echo "could not make a work folder in $SB_DIR"; return 1; }
+    chmod 700 "$dir"
     if ! sb_open "$SB_DIR/$f" "$(cat "$SB_KEY")" "$dir"; then
         echo "${SB_REASON:-could not open it}"; rc=1
     else
@@ -156,8 +185,12 @@ rt_work() {
         done
     fi
     if declare -F sb_key_have >/dev/null && sb_key_have && [[ -n $(sb_local_list 2>/dev/null) ]]; then
-        if why=$(_rt_server); then ok+=("server backup"); echo "ok      server backup"
-        else bad+=("server backup - $why"); echo "FAILED  server backup - $why"; fi
+        why=$(_rt_server); rc=$?
+        case $rc in
+            0) ok+=("server backup"); echo "ok      server backup" ;;
+            1) bad+=("server backup - $why"); echo "FAILED  server backup - $why" ;;
+            *) skip+=("server backup - $why"); echo "skipped server backup - $why" ;;
+        esac
     fi
     if (( ${#ok[@]} + ${#bad[@]} + ${#skip[@]} == 0 )); then echo "nothing to test"; return 0; fi
 

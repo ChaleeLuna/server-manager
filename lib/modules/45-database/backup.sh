@@ -71,6 +71,7 @@ _db_backup_locked() {
     fi
     if [[ -n ${1:-} ]]; then dbs=$1
     else dbs=$(db_list_dbs 2>/dev/null) || { _db_fail_run "could not list the databases"; return 1; }; fi
+    dbs=$(db_without_test_copies <<<"$dbs")
 
     need=$(_db_need_bytes $dbs)
     free=$(df -PB1 "$DB_BACKUP_DIR" | awk 'NR == 2 {print $4}')
