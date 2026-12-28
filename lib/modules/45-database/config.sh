@@ -91,3 +91,10 @@ networks:
     external: true
 EOF
 }
+
+# db_without_test_copies  - the database names on stdin, minus the copies the weekly
+# restore test made itself (listed in restore-test-made): those are never backed up
+db_without_test_copies() {
+    local f="$STATE_DIR/restore-test-made"
+    if [[ -s $f ]]; then grep -vxF -f "$f" || true; else cat; fi
+}

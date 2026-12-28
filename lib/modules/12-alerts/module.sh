@@ -20,7 +20,8 @@ Alerts: $state   Active problems: $(alerts_active_count)" \
             choose  "Choose alerts - what to watch: disk, RAM, SSH logins ..." \
             limits  "Alert limits - disk %, RAM %, CPU load, repeat time" \
             urls    "Websites to watch ($(wc -w <<<"$URLS")) - alert when a site is down" \
-            daily   "Daily report - one summary a day (now: ${DAILY_REPORT:-off})" \
+            daily   "Daily report - what needs doing, each day (now: ${DAILY_REPORT:-off})" \
+            restore "Restore test - weekly proof backups restore (now: $RESTORE_TEST)" \
             check   "Check now - run every check, send alerts if needed" \
             active  "Active problems - what is wrong right now (only shows)" \
             history "History - alerts sent before (only shows)" \
@@ -35,6 +36,7 @@ Alerts: $state   Active problems: $(alerts_active_count)" \
             limits)  alerts_limits ;;
             urls)    alerts_urls ;;
             daily)   alerts_daily ;;
+            restore) alerts_restore_menu ;;
             check)   tg_need || continue
                      ui_info "Alerts" "Checking..."
                      alerts_run 2>&1 | ui_text "Check result" ;;
@@ -125,7 +127,8 @@ alerts_toggle() {
 alerts_choose() {
     local sel k
     _on() { (( $1 )) && echo ON || echo OFF; }
-    sel=$(UI_NOTAGS=1 ui_checklist "Choose alerts" "Space = tick / untick, Enter = save." \
+    sel=$(UI_NOTAGS=1 ui_checklist "Choose alerts" "Space = tick / untick, Enter = save.
+Checks run only while alerts are ON." \
         A_DISK     "Disk almost full (over ${DISK_PCT}%)"              "$(_on "$A_DISK")" \
         A_RAM      "RAM almost full (under ${RAM_FREE_PCT}% free)"     "$(_on "$A_RAM")" \
         A_CPU      "CPU overloaded (load over $LOAD_PER_CORE x cores)" "$(_on "$A_CPU")" \
@@ -136,8 +139,10 @@ alerts_choose() {
         A_REBOOT   "Server was rebooted / started"                      "$(_on "$A_REBOOT")" \
         A_OOM      "A program was killed - out of memory"               "$(_on "$A_OOM")" \
         A_UPDATES  "Security updates waiting / reboot needed (daily)"   "$(_on "$A_UPDATES")" \
-        A_URLS     "Watched websites are down"                          "$(_on "$A_URLS")") || return
-    for k in A_DISK A_RAM A_CPU A_SWAP A_SERVICE A_SSHLOGIN A_SSHFAIL A_REBOOT A_OOM A_UPDATES A_URLS; do
+        A_URLS     "Watched websites are down"                          "$(_on "$A_URLS")" \
+        A_DOCKER   "Containers down, restarting or unhealthy"           "$(_on "$A_DOCKER")" \
+        A_FORECAST "Disk will be full soon (forecast)"                  "$(_on "$A_FORECAST")") || return
+    for k in A_DISK A_RAM A_CPU A_SWAP A_SERVICE A_SSHLOGIN A_SSHFAIL A_REBOOT A_OOM A_UPDATES A_URLS A_DOCKER A_FORECAST; do
         if grep -qx "$k" <<<"$sel"; then printf -v "$k" 1; else printf -v "$k" 0; fi
     done
     alerts_save
@@ -154,11 +159,14 @@ alerts_limits() {
             LOAD_PER_CORE "CPU limit - alert when load is over $LOAD_PER_CORE x cores" \
             SWAP_PCT      "Swap limit - alert when swap is over ${SWAP_PCT}% used" \
             SSHFAIL_COUNT "SSH login limit - $SSHFAIL_COUNT failed logins in $AL_INTERVAL min" \
-            REPEAT_HOURS  "Reminder - every $REPEAT_HOURS h while it lasts (0 = never)") || return
+            REPEAT_HOURS  "Reminder - every $REPEAT_HOURS h while it lasts (0 = never)" \
+            FORECAST_DAYS "Disk forecast - alert when full within $FORECAST_DAYS days") || return
         v=$(ui_input "Alert limits" "New value for $c (now ${!c}):" "${!c}") || continue
         case $c in
             LOAD_PER_CORE) [[ $v =~ ^[0-9]{1,2}(\.[0-9])?$ && $v != 0 ]] || { ui_msg "Limits" "Use a number like 1.5 or 2"; continue; } ;;
             DISK_PCT|RAM_FREE_PCT|SWAP_PCT) [[ $v =~ ^[0-9]{1,2}$ && $v -ge 1 ]] || { ui_msg "Limits" "Use a number from 1 to 99"; continue; } ;;
+            FORECAST_DAYS) [[ $v =~ ^[0-9]{1,3}$ ]] && (( 10#$v >= 1 && 10#$v <= 365 )) || { ui_msg "Limits" "Use a number from 1 to 365"; continue; }
+                          v=$(( 10#$v )) ;;
             *) [[ $v =~ ^[0-9]{1,4}$ ]] || { ui_msg "Limits" "Use a whole number"; continue; } ;;
         esac
         printf -v "$c" '%s' "$v"; alerts_save
@@ -188,12 +196,37 @@ twice in a row = alert 'Website DOWN', and 'resolved' when it is back." \
 
 alerts_daily() {
     local t
-    t=$(ui_input "Daily report" "A summary of the server (like Monitor > Overview) every day at
-this time (HH:MM, server time $(date '+%H:%M %Z')). Empty = no daily report." "$DAILY_REPORT") || return
+    t=$(ui_input "Daily report" "A short report every day at this time: what needs doing first
+(problems, failed backups, updates), then one line per area
+(HH:MM, server time $(date '+%H:%M %Z')). Empty = no daily report." "$DAILY_REPORT") || return
     [[ -z $t || $t =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { ui_msg "Daily report" "Use HH:MM, e.g. 08:00"; return; }
     DAILY_REPORT=$t; alerts_save
     mkdir -p "$AL_STATE"; [[ $(date +%H:%M) > "$t" ]] && date +%F >"$AL_STATE/daily_sent"
     ui_msg "Daily report" "$( [[ -n $t ]] && echo "Daily report at $t." || echo "Daily report is off.")"
+}
+
+alerts_restore_menu() {
+    local c t
+    while :; do
+        alerts_load
+        c=$(UI_NOTAGS=1 ui_menu "Restore test" "Each week the newest backups are restored to a test copy and checked.
+Last result: $(rt_last || echo "not run yet")
+Runs only while alerts are ON." \
+            when "When - day and time, or off (now: $RESTORE_TEST)" \
+            run  "Run now - test the newest backups (can take a while)") || return
+        case $c in
+            when) t=$(ui_input "Restore test" "Day and time as Day HH:MM, e.g. Sun 05:00 (server time $(date '+%a %H:%M %Z')),
+or off." "$RESTORE_TEST") || continue
+                  if [[ $t != off && ! $t =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then
+                      ui_msg "Restore test" "Use Day HH:MM (Mon ... Sun), e.g. Sun 05:00 - or off."; continue
+                  fi
+                  RESTORE_TEST=$t; alerts_save
+                  mkdir -p "$AL_STATE"; date +%s >"$AL_STATE/restore_test_at"      # not at once
+                  log "alerts: restore test $t" ;;
+            run)  run_visible "Restore test" rt_cli
+                  ui_msg "Restore test" "$(rt_last || echo "Nothing to test yet: no database backup here and no server backup with a key.")" ;;
+        esac
+    done
 }
 
 alerts_active_page() {
@@ -217,6 +250,37 @@ HOW IT WORKS
     STILL      every few hours while it lasts (Alert limits > Reminder)
     RESOLVED   when it is fixed
   Events (SSH login, reboot, out-of-memory kill) are sent once.
+  Nothing below runs while alerts are OFF.
+
+CONTAINERS
+  A container is DOWN when it should restart on its own
+  (restart policy always / unless-stopped / on-failure) but
+  crashed or was killed for memory. A clean stop is not down,
+  and Docker > Containers > Stop or Database > Stop are
+  remembered as on purpose until Start, Restart or a deploy.
+  Also: restarting 3+ times in 10 min, a failing healthcheck,
+  this tool's PostgreSQL / cloudflared missing, Docker down.
+
+DISK FORECAST
+  Disk use is noted once a day. From the last 14 days the
+  growth per day gives "full in about N days"; an alert comes
+  when that is under the limit (Alert limits). It needs 3 days
+  of data first. Also in Disk Manager > Disks and partitions.
+
+RESTORE TEST
+  Once a week (default Sun 05:00) the newest dump of each
+  database is restored into a copy named smtest_<db>, its
+  tables are counted, and the copy is dropped again. Your
+  real databases are never touched. The newest server backup
+  is opened with its key and its parts are checked.
+  Skipped: dumps over 5 GB, or less free disk than 2 x the
+  dump + 500 MB. The whole test stops after 2 hours.
+  A failure is sent at once; all good is only in the report.
+
+MORNING REPORT
+  Daily report sends a short list: what needs doing first,
+  then one line each for backups, restore test, disk,
+  containers and updates.
 
 SETUP
   Connect Telegram: create a bot with @BotFather, paste the token,

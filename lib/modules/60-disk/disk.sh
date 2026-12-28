@@ -34,6 +34,14 @@ disks_overview() {
                 done
         } | table 1 | sed 's/^/  /'
         echo
+        if declare -F al_forecast_text >/dev/null; then
+            echo "FORECAST (at the current rate)"
+            local m
+            while read -r m _ _; do
+                [[ -n $m ]] && printf "  %-20s %s\n" "$m" "$(al_forecast_text "$m")"
+            done < <(_al_disk_bytes)
+            echo
+        fi
         echo "FILES (inodes) - every file uses one; 100% = no new files possible"
         df -Pi -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null | awk 'NR > 1 && $5 != "-" {printf "  %-20s %5s used\n", $6, $5}'
         echo

@@ -16,9 +16,12 @@ AL_INTERVAL=2                                   # minutes
 
 # setting = default                 (kept in $AL_CONF, edited from the Alerts menu)
 AL_KEYS=(A_DISK A_RAM A_CPU A_SWAP A_SERVICE A_SSHLOGIN A_SSHFAIL A_REBOOT A_OOM A_UPDATES A_URLS
-         DISK_PCT RAM_FREE_PCT LOAD_PER_CORE SWAP_PCT SSHFAIL_COUNT REPEAT_HOURS DAILY_REPORT URLS)
+         A_DOCKER A_FORECAST
+         DISK_PCT RAM_FREE_PCT LOAD_PER_CORE SWAP_PCT SSHFAIL_COUNT REPEAT_HOURS DAILY_REPORT URLS
+         FORECAST_DAYS RESTORE_TEST)
 alerts_defaults() {
     A_DISK=1 A_RAM=1 A_CPU=1 A_SWAP=0 A_SERVICE=1 A_SSHLOGIN=1 A_SSHFAIL=1 A_REBOOT=1 A_OOM=1 A_UPDATES=1 A_URLS=1
+    A_DOCKER=1 A_FORECAST=1 FORECAST_DAYS=14 RESTORE_TEST="Sun 05:00"
     DISK_PCT=90 RAM_FREE_PCT=10 LOAD_PER_CORE=2 SWAP_PCT=80 SSHFAIL_COUNT=50 REPEAT_HOURS=6
     DAILY_REPORT="08:00" URLS=""
 }
@@ -35,6 +38,8 @@ alerts_load() {
             LOAD_PER_CORE) [[ $v =~ ^[0-9]{1,2}(\.[0-9])?$ ]] && LOAD_PER_CORE=$v ;;
             DAILY_REPORT) [[ -z $v || $v =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && DAILY_REPORT=$v ;;
             URLS)         [[ $v =~ ^[A-Za-z0-9:/._?=\&%~+@#\ -]*$ ]] && URLS=$v ;;
+            FORECAST_DAYS) [[ $v =~ ^[0-9]{1,3}$ ]] && (( 10#$v >= 1 && 10#$v <= 365 )) && FORECAST_DAYS=$(( 10#$v )) ;;
+            RESTORE_TEST) [[ $v == off || $v =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]] && RESTORE_TEST=$v ;;
         esac
     done <"$AL_CONF"
 }
@@ -115,7 +120,7 @@ alerts_status_line() {
 # ---- sending helpers ------------------------------------------------------------------------
 _al_host() { hostname | tg_html; }
 _al_time() { date '+%a %d %b %H:%M %Z'; }
-_al_safe() { tr -c 'A-Za-z0-9._@-' '_' <<<"$1" | cut -c1-80; }
+_al_safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._@-' '_' | cut -c1-80; }
 
 AL_SEEN=()
 AL_REPORT=()           # what this run did (shown by "Check now", written to the journal)
@@ -182,6 +187,7 @@ $(tg_html <<<"$text")
 }
 _al_check_on() { # is the check that owns this key enabled?
     case $1 in
+        disk-forecast-*) (( A_FORECAST )) ;; ct-*|docker-down) (( A_DOCKER )) ;;
         disk-*) (( A_DISK )) ;; ram) (( A_RAM )) ;; cpu) (( A_CPU )) ;; swap) (( A_SWAP )) ;;
         svc-*) (( A_SERVICE )) ;; secupd|reboot) (( A_UPDATES )) ;; url-*) (( A_URLS )) ;;
         *) return 1 ;;
@@ -258,6 +264,9 @@ alerts_checks() {
         done
     fi
 
+    (( A_FORECAST )) && al_forecast_check
+    (( A_DOCKER )) && al_containers_check
+
     # ---- events since the last run
     local lines
     if (( A_SSHLOGIN || A_SSHFAIL )); then
@@ -300,12 +309,22 @@ alerts_daily_report() {
     local today; today=$(date +%F)
     [[ $(date +%H:%M) > "$DAILY_REPORT" || $(date +%H:%M) == "$DAILY_REPORT" ]] || return 0
     [[ $(cat "$AL_STATE/daily_sent" 2>/dev/null) == "$today" ]] && return 0
-    sample_usage
-    if tg_send "📊 <b>Daily report - $(_al_host)</b>
-<pre>$(dashboard_render 0 | tg_html | cut -c1-80 | head -n 45)</pre>"; then
+    if alerts_morning_report; then
         echo "$today" >"$AL_STATE/daily_sent"
         AL_REPORT+=("daily report sent")
     fi
+}
+
+# alert files from before v1.6.0 got one "_" too many at the end of their key (a here-string
+# newline): rename them once, so open problems stay open instead of a false RESOLVED
+_al_migrate_keys() {
+    [[ -f $AL_STATE/keys-v2 ]] && return 0
+    local f
+    for f in "$AL_STATE"/active/*_; do
+        [[ -f $f ]] || continue
+        if [[ -e ${f%_} ]]; then rm -f "$f"; else mv -f "$f" "${f%_}"; fi
+    done
+    : >"$AL_STATE/keys-v2"
 }
 
 # Entry point of the timer:  server-manager.sh --alerts-run
@@ -313,6 +332,7 @@ alerts_run() {
     mkdir -p "$AL_STATE/active"; chmod 700 "$AL_STATE"
     exec 9>"$AL_STATE/lock"
     flock -n 9 || { echo "another check is still running"; return 0; }
+    _al_migrate_keys
     tg_load || { echo "Telegram is not set up (menu: Alerts)"; return 1; }
     alerts_load
     local now since
@@ -322,6 +342,7 @@ alerts_run() {
     AL_SEEN=(); AL_REPORT=()
     alerts_checks "$since"
     _al_resolve
+    if declare -F rt_due >/dev/null && rt_due; then rt_start; AL_REPORT+=("restore test started"); fi
     alerts_daily_report
     echo "$now" >"$AL_STATE/last_run"
     (( ${#AL_REPORT[@]} )) || AL_REPORT=("all good - nothing to send")

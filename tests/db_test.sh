@@ -596,4 +596,24 @@ test_data_size() {
     assert_contains "$(db_data_size)" "M" "size shown"
 }
 
+# --- round 3: the scheduled backup waits for the lock ------------------------------------
+test_scheduled_backup_fails_loudly_when_locked() {
+    tg_load() { return 0; }
+    ( flock 9; sleep 3 ) 9>>"$STATE_DIR/db-backup.lock" & sleep 0.3
+    DB_LOCK_WAIT=1 db_backup_cli 2>/dev/null; assert_eq 1 $? "failed"
+    assert_contains "$(cat "$STATE_DIR/db-last-backup" 2>/dev/null)" "FAILED could not get the Database lock" "recorded"
+    assert_contains "$(cat "$T/tg.log")" "could not get the Database lock" "Telegram"
+    wait
+}
+test_scheduled_backup_waits_by_default() {
+    DB_LOCK_WAIT=""; db_with_lock() { echo "wait=${DB_LOCK_WAIT:-none}"; }
+    assert_eq "wait=3600" "$(db_backup_cli)" "an hour"
+}
+test_menu_backup_still_gives_up_at_once() {
+    ( flock 9; sleep 3 ) 9>>"$STATE_DIR/db-backup.lock" & sleep 0.3
+    db_backup_run; assert_eq 2 $? "busy"
+    assert_contains "$(cat "$T/ui.log")" "A backup is running" "message"
+    wait
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

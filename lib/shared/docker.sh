@@ -102,3 +102,18 @@ docker_need() {
 (or: systemctl start docker)"; return 1 ;;
     esac
 }
+
+# ---- containers stopped on purpose (Docker > Containers > Stop, Database > Stop) -----------
+# A marker file per container: Alerts never call such a container "down".
+_dk_stopped_dir() { echo "${DK_STOPPED_DIR:-$STATE_DIR/stopped-on-purpose}"; }
+_dk_marker_name_ok() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; }
+docker_mark_stopped() {
+    _dk_marker_name_ok "${1:-}" || return 0
+    local d; d=$(_dk_stopped_dir); mkdir -p "$d" && : >"$d/$1"
+}
+docker_unmark_stopped() {
+    local n d; d=$(_dk_stopped_dir)
+    for n in "$@"; do _dk_marker_name_ok "$n" && rm -f "$d/$n"; done
+    return 0
+}
+docker_stopped_on_purpose() { _dk_marker_name_ok "${1:-}" && [[ -f $(_dk_stopped_dir)/$1 ]]; }

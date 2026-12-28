@@ -133,7 +133,7 @@ test_notags_monitor_network_alerts() {
     assert_notags /src/lib/modules/10-monitor/services.sh "Services" 'Service: $u'
     assert_notags /src/lib/modules/15-network/module.sh "Network"
     assert_notags /src/lib/modules/15-network/network.sh "DNS servers" "Speed test"
-    assert_notags /src/lib/modules/12-alerts/module.sh "Alerts" "Choose alerts" "Alert limits"
+    assert_notags /src/lib/modules/12-alerts/module.sh "Alerts" "Choose alerts" "Alert limits" "Restore test"
 }
 
 test_notags_users() {
