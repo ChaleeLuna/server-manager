@@ -123,6 +123,13 @@ dp_add_app() {
     APP_COMPOSE=$(_dp_ask "Add app" "Compose file in the repo" docker-compose.prod.yml _dp_valid_compose "Use a file name inside the repo.") || return 1
     APP_SERVICE=$(_dp_ask "Add app" "Service in $APP_COMPOSE that serves the website" "" dp_valid_service "Not a service name.") || return 1
     APP_PORT=$(_dp_ask "Add app" "Port the service listens on inside its container" "" dp_valid_port "Use a number 1-65535.") || return 1
+    _dp_add_finish || return 1
+    _dp_show_workflow
+    return 0
+}
+
+# _dp_add_finish  - the questions every new app gets (mode, database, runner); saves it
+_dp_add_finish() {
     _dp_ask_mode || return 1
     APP_LOCAL_PORT=$(dp_free_port 18000)
     if ui_yesno "Database" "Create a PostgreSQL database and user for $APP_NAME?
@@ -132,9 +139,33 @@ DATABASE_URL is then put in the app's .env."; then
     dp_app_save
     log "deploy: app $APP_NAME added ($APP_REPO, $APP_MODE)"
     _dp_runner_setup
-    _dp_show_workflow
     dp_notify ok "App added: $APP_NAME"
     return 0
+}
+
+_dp_template_repo() { dp_valid_repo "$1" && _dp_new_name "${1#*/}"; }
+
+# dp_add_from_template  - a repo made from repository-template: only the repo is asked,
+# its name is the app's name (the template's workflow uses it too)
+dp_add_from_template() {
+    local t="Add app" text
+    _dp_docker_ok || return 1
+    dp_app_defaults
+    APP_REPO=$(_dp_ask "$t" "GitHub repo made from the template, as owner/name" "" _dp_template_repo \
+        "Write it as owner/name, e.g. me/shop. The repo's name becomes the app's name:
+small letters, digits and -, starting with a letter (at most 31).") || return 1
+    APP_NAME=${APP_REPO#*/}
+    APP_SERVICE=frontend APP_PORT=8080 APP_HEALTH_PATH=/api/health
+    _dp_add_finish || return 1
+    text="$APP_NAME is ready. The repo already holds its workflow.
+With the runner installed, a push to $APP_BRANCH deploys it (a push already
+waiting on GitHub starts by itself)."
+    [[ $(dp_base_dir) == "$DP_TEMPLATE_DIR" ]] || text+="
+
+This tool is not in $DP_TEMPLATE_DIR, so add a variable to the repo first:
+Settings / Secrets and variables / Actions / Variables / New repository variable
+  SERVER_MANAGER_DIR = $(dp_base_dir)"
+    ui_msg "$t" "$text"
 }
 
 _dp_valid_compose() { [[ $1 =~ ^[A-Za-z0-9._/-]+$ && $1 != *..* && $1 != /* ]]; }

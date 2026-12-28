@@ -840,4 +840,46 @@ test_add_app_old_compose() {
     assert_contains "$(cat "$T/ui.log")" "update Docker: Updates" "how to fix"
 }
 
+# --- Add app > From template ------------------------------------------------------------
+test_add_from_template_fills_settings() {
+    dp_runner_install() { echo "runner $*" >>"$T/calls"; }
+    ANSWERS=$'me/shop\nnone\nno\nREGTOKEN'
+    dp_add_from_template; assert_true loads dp_app_load shop
+    assert_eq "me/shop main docker-compose.prod.yml" "$APP_REPO $APP_BRANCH $APP_COMPOSE" "repo"
+    assert_eq "frontend 8080 /api/health" "$APP_SERVICE $APP_PORT $APP_HEALTH_PATH" "service"
+    assert_eq "none 18000" "$APP_MODE $APP_LOCAL_PORT" "mode and port"
+    assert_eq "runner shop REGTOKEN" "$(cat "$T/calls")" "runner"
+    assert_not_contains "$(cat "$T/ui.log")" "Save this file" "no workflow to copy"
+    assert_contains "$(cat "$T/tg.log")" "App added: shop" "tg"
+}
+test_add_from_template_refuses_bad_repo_name() {
+    ANSWERS=$'me/My.Shop\n<cancel>'
+    dp_add_from_template; assert_eq 1 $? "stops"
+    assert_contains "$(cat "$T/ui.log")" "small letters" "told why"
+    assert_eq "" "$(dp_list_apps)" "nothing saved"
+}
+test_add_from_template_refuses_existing_name() {
+    _mkapp shop none "" 1
+    ANSWERS=$'you/shop\n<cancel>'
+    dp_add_from_template; assert_contains "$(cat "$T/ui.log")" "already exists" "msg"
+    dp_app_load shop; assert_eq me/shop "$APP_REPO" "old app untouched"
+}
+test_add_from_template_tool_folder_hint() {
+    dp_runner_install() { :; }
+    SM_BASE_DIR=/srv/tools/sm ANSWERS=$'me/shop\nnone\nno\nTOK'
+    dp_add_from_template; assert_contains "$(cat "$T/ui.log")" "SERVER_MANAGER_DIR = /srv/tools/sm" "hint"
+}
+test_add_from_template_no_hint_in_default_folder() {
+    dp_runner_install() { :; }
+    SM_BASE_DIR=/opt/server-manager ANSWERS=$'me/shop\nnone\nno\nTOK'
+    dp_add_from_template; assert_true saved dp_app_load shop
+    assert_not_contains "$(cat "$T/ui.log")" "SERVER_MANAGER_DIR" "no hint"
+}
+test_add_menu_picks_the_flow() {
+    dp_add_from_template() { echo template >>"$T/calls"; }; dp_add_app() { echo other >>"$T/calls"; }
+    ANSWERS=$'template\nother'
+    dp_add_menu; dp_add_menu; assert_eq $'template\nother' "$(cat "$T/calls")" "calls"
+}
+test_help_explains_the_template() { assert_contains "$(dp_help_text)" "STARTING FROM THE TEMPLATE" "help"; }
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

@@ -18,7 +18,16 @@ HOW A DEPLOY WORKS
   "Deploy FAILED ... rolled back". A failed build leaves the
   old version running.
 
-WHAT TO PUT IN THE REPO
+STARTING FROM THE TEMPLATE
+  A React + FastAPI repo that needs no editing to deploy:
+  1. GitHub: New repository, Repository template:
+     web-app-template. Name it with small letters, digits
+     and - (e.g. shop): the name is also the app's name.
+  2. Here: Apps > Add app, item From template.
+  3. Push to main.
+  AGENTS.md in the repo tells an AI how to work on it.
+
+WHAT TO PUT IN ANOTHER REPO
   - docker-compose.prod.yml (another name can be set per app).
   - .github/workflows/deploy.yml - get it from:
     Apps > Edit app, item Show workflow.

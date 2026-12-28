@@ -51,6 +51,17 @@ dp_pick_app() {
     ui_menu "$1" "${2:-Pick an app}" "${items[@]}"
 }
 
+dp_add_menu() {
+    local c
+    c=$(UI_NOTAGS=1 ui_menu "Add app" "Where does the repo come from?" \
+        template "From template - a repo made from the web app template" \
+        other    "Other repo - answer every setting") || return
+    case $c in
+        template) dp_add_from_template ;;
+        other)    dp_add_app ;;
+    esac
+}
+
 dp_apps_menu() {
     local c a
     while :; do
@@ -59,7 +70,7 @@ dp_apps_menu() {
             edit   "Edit app - branch, mode, address, .env, runner" \
             remove "Remove app - stop it and delete its settings") || return
         case $c in
-            add)    dp_add_app ;;
+            add)    dp_add_menu ;;
             edit)   a=$(dp_pick_app "Edit app") && dp_edit_app "$a" ;;
             remove) a=$(dp_pick_app "Remove app") && dp_remove_app "$a" ;;
         esac
