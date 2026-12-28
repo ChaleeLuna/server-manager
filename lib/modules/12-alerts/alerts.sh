@@ -120,7 +120,7 @@ alerts_status_line() {
 # ---- sending helpers ------------------------------------------------------------------------
 _al_host() { hostname | tg_html; }
 _al_time() { date '+%a %d %b %H:%M %Z'; }
-_al_safe() { tr -c 'A-Za-z0-9._@-' '_' <<<"$1" | cut -c1-80; }
+_al_safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._@-' '_' | cut -c1-80; }
 
 AL_SEEN=()
 AL_REPORT=()           # what this run did (shown by "Check now", written to the journal)
@@ -263,6 +263,8 @@ alerts_checks() {
             fi
         done
     fi
+
+    (( A_DOCKER )) && al_containers_check
 
     # ---- events since the last run
     local lines

@@ -105,4 +105,138 @@ test_check_on_new_keys() {
     assert_true "docker-down" _al_check_on docker-down
 }
 
+# --- Task 3: container alerts -------------------------------------------------------------
+# _ct <inspect line...>  - docker answers ps / inspect with these containers
+_ct() {
+    printf '%s\n' "$@" >"$T/inspect"
+    _docker_reply() {
+        case "$1 ${2:-}" in
+            "info "*)       [[ -z ${DOCKER_DOWN:-} ]] ;;
+            "ps -a")        [[ -s $T/inspect ]] && awk '{print "id" NR}' "$T/inspect"; return 0 ;;
+            "ps -q")        grep -c '|running|' "$T/inspect" | xargs seq 2>/dev/null | sed 's/^/id/'; return 0 ;;
+            "inspect "*)    (( ${INSPECT_RC:-0} )) && return "$INSPECT_RC"; cat "$T/inspect" ;;
+            *)              return 0 ;;
+        esac
+    }
+}
+_pass() { alerts_load; AL_SEEN=(); AL_REPORT=(); al_containers_check; _al_resolve; }
+_tg() { sed "s/&gt;/>/g; s/&lt;/</g; s/&amp;/\&/g" "$T/tg.log"; }   # text as the owner reads it
+
+test_ct_down_crash_alerts() {
+    _ct "/web|exited|false|1|false||0|unless-stopped"; _pass
+    assert_contains "$(_tg)" "Container web is down (exit 1). See: Docker > Containers." "down"
+}
+test_ct_down_oom_says_out_of_memory() {
+    _ct "/web|exited|false|137|true||0|always"; _pass
+    assert_contains "$(_tg)" "Container web is down (exit 137, out of memory)." "oom"
+}
+test_ct_clean_stop_from_shell_is_quiet() {
+    _ct "/web|exited|false|143|false||0|unless-stopped" "/api|exited|false|0|false||0|always"; _pass
+    assert_eq "" "$(_tg)" "quiet"
+}
+test_ct_stopped_on_purpose_is_quiet() {
+    _ct "/web|exited|false|1|false||0|unless-stopped"; docker_mark_stopped web; _pass
+    assert_eq "" "$(_tg)" "quiet"
+}
+test_ct_policy_no_is_never_down() {
+    _ct "/job|exited|false|1|false||0|no"; _pass
+    assert_eq "" "$(_tg)" "quiet"
+}
+test_ct_unhealthy() {
+    _ct "/web|running|false|0|false|unhealthy|0|always"; _pass
+    assert_contains "$(_tg)" "Container web is unhealthy (its healthcheck fails). See: Docker > Containers." "unhealthy"
+}
+test_ct_restart_loop_by_count() {
+    _ct "/web|running|false|0|false||2|always"; _pass
+    assert_eq "" "$(_tg)" "first pass quiet"
+    _ct "/web|running|false|0|false||5|always"; _pass
+    assert_contains "$(_tg)" "Container web keeps restarting (3 restarts in 10 min). See: Docker > Containers." "loop"
+}
+test_ct_restarting_two_passes() {
+    _ct "/web|restarting|true|1|false||1|always"; _pass
+    assert_not_contains "$(_tg)" "keeps restarting" "first pass quiet"
+    _pass
+    assert_contains "$(_tg)" "Container web keeps restarting" "second pass"
+}
+test_ct_recreated_container_resets_count() {
+    _ct "/web|running|false|0|false||9|always"; _pass
+    _ct "/web|running|false|0|false||0|always"; _pass
+    _ct "/web|running|false|0|false||2|always"; _pass
+    assert_eq "" "$(_tg)" "no loop"
+}
+test_ct_removed_container_resolves() {
+    _ct "/web|exited|false|1|false||0|always"; _pass
+    _ct; _pass
+    assert_contains "$(_tg)" "RESOLVED" "resolved"
+}
+test_ct_own_db_missing() {
+    mkdir -p "$DB_DIR"; touch "$DB_COMPOSE"
+    _ct; _pass
+    assert_contains "$(_tg)" "Container server-manager-postgres is missing. Start it: Database > Start." "missing"
+}
+test_ct_own_cloudflared_missing() {
+    dp_cf_ready() { return 0; }
+    _ct; _pass
+    assert_contains "$(_tg)" "Container server-manager-cloudflared is missing. Start it: Deploy > Cloudflare." "missing"
+}
+test_ct_docker_down_keeps_open_alerts() {
+    mkdir -p "$DB_DIR"; touch "$DB_COMPOSE"
+    _ct "/web|exited|false|1|false||0|always" "/server-manager-postgres|running|false|0|false|healthy|0|unless-stopped"; _pass
+    : >"$T/tg.log"
+    DOCKER_DOWN=1 _pass
+    assert_not_contains "$(_tg)" "RESOLVED" "nothing resolved"
+    assert_not_contains "$(_tg)" "Container web" "not sent again"
+    assert_contains "$(_tg)" "Docker is not running - containers are not checked. See: Docker > Start Docker." "docker down"
+    assert_true "still open" test -f "$AL_STATE/active/ct-down-web"
+}
+test_ct_docker_down_alert_only_when_needed() {
+    _ct; DOCKER_DOWN=1 _pass
+    assert_eq "" "$(_tg)" "nothing needs Docker"
+    mkdir -p "$DB_DIR"; touch "$DB_COMPOSE"
+    DOCKER_DOWN=1 _pass
+    assert_contains "$(_tg)" "Docker is not running" "Database needs it"
+}
+test_ct_docker_down_resolves_when_back() {
+    mkdir -p "$DB_DIR"; touch "$DB_COMPOSE"
+    _ct "/server-manager-postgres|running|false|0|false|healthy|0|unless-stopped"; DOCKER_DOWN=1 _pass
+    _pass
+    assert_contains "$(_tg)" "RESOLVED" "back"
+}
+test_ct_inspect_failure_keeps_open_alerts() {
+    _ct "/web|exited|false|1|false||0|always"; _pass
+    : >"$T/tg.log"
+    INSPECT_RC=1 _pass
+    assert_not_contains "$(_tg)" "RESOLVED" "kept"
+}
+test_ct_names_and_no_health() {
+    _ct "/my.app_1-x|running|false|0|false||0|always" "/b.c|exited|false|2|false||0|on-failure"; _pass
+    assert_contains "$(_tg)" "Container b.c is down (exit 2)" "bare name"
+    assert_eq 1 "$(_tg | grep -c Container)" "only one"
+    assert_eq "ct-down-b.c" "$(ls "$AL_STATE/active")" "safe key"
+}
+test_ct_off_when_a_docker_0() {
+    _only A_DISK; disk_usage_list() { :; }
+    _ct "/web|exited|false|1|false||0|always"
+    alerts_run >/dev/null
+    assert_not_contains "$(cat "$T/docker.log")" "inspect" "not asked"
+}
+test_ct_runs_from_alerts_run() {
+    _only A_DOCKER
+    _ct "/web|exited|false|1|false||0|always"
+    alerts_run >/dev/null
+    assert_contains "$(_tg)" "Container web is down" "wired"
+}
+test_ct_problem_count() {
+    _ct "/web|exited|false|1|false||0|always" "/api|running|false|0|false|unhealthy|0|always"; _pass
+    assert_eq 2 "$(al_ct_problem_count)" "two"
+}
+
+test_ram_problem_resolves() {
+    _only A_RAM; RAM_FREE_PCT=99; alerts_save
+    alerts_run >/dev/null
+    RAM_FREE_PCT=1; alerts_save
+    alerts_run >/dev/null
+    assert_contains "$(_tg)" "RESOLVED" "a plain key like ram resolves"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
