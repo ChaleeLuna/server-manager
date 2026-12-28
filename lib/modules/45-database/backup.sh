@@ -46,11 +46,16 @@ _db_trim_roles() {
 }
 
 # db_backup_run [db]  - back up every database (or one); 0 only when all is well
-# db_with_lock <cmd...>  - one backup / restore / delete at a time; 2 = another one runs
+# db_with_lock <cmd...>  - one backup / restore / delete at a time; 2 = another one runs.
+# With DB_LOCK_WAIT (seconds, the scheduled backup) it waits that long, then fails loudly.
 db_with_lock() {
     mkdir -p "$STATE_DIR"
     (
-        flock -n 9 || { _db_say "Database" "A backup is running (or a restore) - try again later."; exit 2; }
+        if [[ -n ${DB_LOCK_WAIT:-} ]]; then
+            flock -w "$DB_LOCK_WAIT" 9 || { _db_fail_run "could not get the Database lock (busy for over $(( DB_LOCK_WAIT / 60 )) min)"; exit 1; }
+        else
+            flock -n 9 || { _db_say "Database" "A backup is running (or a restore) - try again later."; exit 2; }
+        fi
         "$@"
     ) 9>>"$STATE_DIR/db-backup.lock"
 }
@@ -189,4 +194,4 @@ EOF
 }
 
 # --db-backup (timer): no screen
-db_backup_cli() { DB_QUIET=1; db_load; db_backup_run; }
+db_backup_cli() { DB_QUIET=1 DB_LOCK_WAIT=${DB_LOCK_WAIT:-3600}; db_load; db_backup_run; }
