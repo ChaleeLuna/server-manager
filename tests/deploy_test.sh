@@ -882,4 +882,17 @@ test_add_menu_picks_the_flow() {
 }
 test_help_explains_the_template() { assert_contains "$(dp_help_text)" "STARTING FROM THE TEMPLATE" "help"; }
 
+test_networks_made_by_another_deploy_meanwhile() {   # two apps deploying at the same time
+    APP_DB="" ; _docker_reply() {
+        case "$1 $2" in
+            "network inspect") [[ -f $T/made ]] ;;
+            "network create")  touch "$T/made"; return 1 ;;   # the other deploy was first
+        esac; }
+    assert_true "network is there" dp_ensure_networks
+}
+test_networks_real_failure_is_reported() {
+    APP_DB="" ; _docker_reply() { return 1; }
+    dp_ensure_networks; assert_eq 1 $? "fails"; assert_contains "$DP_REASON" "could not create" "reason"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

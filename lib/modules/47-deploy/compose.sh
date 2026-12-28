@@ -91,7 +91,8 @@ dp_check_compose() {
 dp_ensure_networks() {
     local n
     for n in "$DP_WEB_NET" ${APP_DB:+"$DB_NET"}; do
-        docker network inspect "$n" >/dev/null 2>&1 || docker network create "$n" >/dev/null 2>&1 || {
+        docker network inspect "$n" >/dev/null 2>&1 || docker network create "$n" >/dev/null 2>&1 ||
+            docker network inspect "$n" >/dev/null 2>&1 || {      # another app's deploy just made it
             DP_REASON="could not create the Docker network $n"; return 1; }
     done
 }
