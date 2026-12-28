@@ -113,9 +113,16 @@ For testing only - the address changes every time it starts."
     return 0
 }
 
-# _dp_create_run [template]  - template empty = the repo is there already.
-# 1 + DP_REASON where it stopped; every step can be run again
+# _dp_create_run [template]  - the steps; 1 + DP_REASON (also printed) where it stopped
 _dp_create_run() {
+    _dp_create_steps "$@" && return 0
+    echo "STOPPED: $DP_REASON"
+    return 1
+}
+
+# _dp_create_steps [template]  - template empty = the repo is there already; every step can
+# be run again
+_dp_create_steps() {
     local template=${1:-} had what
     DP_REASON="" DP_CREATE_NOTE=""
     if [[ -n $template ]]; then

@@ -69,12 +69,11 @@ dp_gh_create() {
     dp_gh_api POST "/repos/$1/generate" "$(jq -nc --arg o "${2%/*}" --arg n "${2#*/}" \
         '{owner: $o, name: $n, private: true, include_all_branches: false}')" || return 1
     log "deploy: GitHub repo $2 made from $1"
-    for (( i = 0; i < 20; i++ )); do
+    for (( i = 0; i < 20; i++ )); do       # a repo this new can answer 403 or 404 for a while
         dp_gh_api GET "/repos/$2/branches/main" && return 0
-        [[ $DP_GH_CODE == 403 || $DP_GH_CODE == 401 ]] && return 1
         _dp_poll_sleep 2
     done
-    DP_GH_ERROR="the repo was made, but its files did not arrive in time"; return 1
+    DP_GH_ERROR="the repo was made, but its files cannot be read yet ($DP_GH_ERROR)"; return 1
 }
 
 # dp_gh_runner_token <owner/name>  - DP_GH_REG = a runner registration token (1 hour)

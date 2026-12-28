@@ -1027,4 +1027,18 @@ test_create_app_offers_test_link_without_domain() {
     assert_contains "$(cat "$T/ui.log")" "https://x.trycloudflare.com" "link shown"
 }
 
+test_create_app_waits_while_a_new_repo_is_refused() {   # GitHub can answer 403 for a repo it just made
+    _gh_stub
+    _gh_override() { [[ $2 == */branches/main ]] || return 1
+        echo x >>"$T/tries"; (( $(wc -l <"$T/tries") < 4 )) || return 1
+        printf '{"message":"Resource not accessible by personal access token"}\n403'; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 0 $? "goes on"
+}
+test_create_app_says_why_on_the_run_screen() {
+    _gh_stub; _gh_override() { [[ $2 == */branches/main ]] && printf '{"message":"Resource not accessible"}\n403'; }
+    ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"; assert_eq 1 $? "gives up in the end"
+    assert_contains "$(cat "$T/out")" "STOPPED: GitHub repo: the repo was made" "on the run screen"
+    assert_contains "$(cat "$T/ui.log")" "GitHub said 403: Resource not accessible" "GitHub's reason is kept"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
