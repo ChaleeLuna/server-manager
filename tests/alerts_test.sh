@@ -239,4 +239,88 @@ test_ram_problem_resolves() {
     assert_contains "$(_tg)" "RESOLVED" "a plain key like ram resolves"
 }
 
+# --- Task 4: disk-full forecast -----------------------------------------------------------
+G=1073741824
+# _hist <mount> <size> <used...>  - one sample a day, oldest first, the last one today
+_hist() {
+    local m=$1 size=$2; shift 2
+    local n=$# i=0 u
+    for u in "$@"; do
+        echo "$(date -d "-$(( n - 1 - i )) days" +%F) $m $u $size" >>"$STATE_DIR/disk-history"
+        i=$(( i + 1 ))
+    done
+    # today's df answers like the newest sample, so sampling adds nothing new
+    eval "_al_disk_bytes() { echo '$m $u $size'; }"
+}
+
+test_forecast_needs_3_days() {
+    _hist / $(( 100 * G )) $(( 80 * G )) $(( 90 * G ))
+    assert_eq "forecast after 3 days of data" "$(al_forecast_text /)" "too few"
+}
+test_forecast_not_growing() {
+    _hist / $(( 100 * G )) $(( 80 * G )) $(( 80 * G )) $(( 80 * G )) $(( 80 * G )) $(( 80 * G ))
+    assert_eq "not growing" "$(al_forecast_text /)" "flat"
+}
+test_forecast_grows() {
+    _hist / $(( 100 * G )) $(( 80 * G )) $(( 81 * G )) $(( 82 * G )) $(( 83 * G )) $(( 84 * G ))
+    assert_eq "full in ~16 days" "$(al_forecast_text /)" "16 days"
+}
+test_forecast_alert_under_limit() {
+    _only A_FORECAST; FORECAST_DAYS=20; alerts_save
+    _hist / $(( 100 * G )) $(( 80 * G )) $(( 81 * G )) $(( 82 * G )) $(( 83 * G )) $(( 84 * G ))
+    alerts_run >/dev/null
+    assert_contains "$(_tg)" "Disk / will be full in about 16 days (grows 1.0G/day). Free space: Disk Manager." "alert"
+}
+test_forecast_no_alert_over_limit() {
+    _only A_FORECAST
+    _hist / $(( 100 * G )) $(( 80 * G )) $(( 81 * G )) $(( 82 * G )) $(( 83 * G )) $(( 84 * G ))
+    alerts_run >/dev/null
+    assert_eq "" "$(_tg)" "16 days is over 14"
+}
+test_forecast_resolves() {
+    _only A_FORECAST; FORECAST_DAYS=20; alerts_save
+    _hist / $(( 100 * G )) $(( 80 * G )) $(( 81 * G )) $(( 82 * G )) $(( 83 * G )) $(( 84 * G ))
+    alerts_run >/dev/null
+    : >"$STATE_DIR/disk-history"
+    _hist / $(( 100 * G )) $(( 84 * G )) $(( 84 * G )) $(( 84 * G )) $(( 84 * G ))
+    alerts_run >/dev/null
+    assert_contains "$(_tg)" "RESOLVED" "resolved"
+}
+test_forecast_key_does_not_trip_disk_pct() {
+    _only A_FORECAST; FORECAST_DAYS=20; alerts_save
+    disk_usage_list() { echo "84 /"; }
+    _hist / $(( 100 * G )) $(( 80 * G )) $(( 81 * G )) $(( 82 * G )) $(( 83 * G )) $(( 84 * G ))
+    alerts_run >/dev/null; alerts_run >/dev/null
+    assert_not_contains "$(_tg)" "RESOLVED" "kept while A_DISK is off"
+}
+test_forecast_sample_once_a_day() {
+    _al_disk_bytes() { echo "/ 5 10"; echo "/data 1 10"; }
+    al_disk_sample; al_disk_sample
+    assert_eq 2 "$(grep -c "^$(date +%F) " "$STATE_DIR/disk-history")" "one line per mount"
+}
+test_forecast_keeps_30_days() {
+    echo "$(date -d '-40 days' +%F) / 1 10" >"$STATE_DIR/disk-history"
+    echo "$(date -d '-29 days' +%F) / 1 10" >>"$STATE_DIR/disk-history"
+    _al_disk_bytes() { echo "/ 5 10"; }
+    al_disk_sample
+    assert_not_contains "$(cat "$STATE_DIR/disk-history")" "$(date -d '-40 days' +%F)" "old line gone"
+    assert_contains "$(cat "$STATE_DIR/disk-history")" "$(date -d '-29 days' +%F)" "29 days kept"
+}
+test_forecast_resized_disk_uses_new_size() {
+    local i
+    for i in 4 3 2 1; do echo "$(date -d "-$i days" +%F) / $(( (84 - i) * G )) $(( 100 * G ))" >>"$STATE_DIR/disk-history"; done
+    echo "$(date +%F) / $(( 84 * G )) $(( 200 * G ))" >>"$STATE_DIR/disk-history"
+    assert_eq "grow 116 $G" "$(al_forecast /)" "days from the new size"
+}
+test_forecast_ignores_other_mounts() {
+    _hist /data $(( 100 * G )) $(( 80 * G )) $(( 81 * G )) $(( 82 * G ))
+    assert_eq "forecast after 3 days of data" "$(al_forecast_text /)" "no data for /"
+}
+test_disk_overview_shows_forecast() {
+    _hist / $(( 100 * G )) $(( 80 * G )) $(( 81 * G )) $(( 82 * G )) $(( 83 * G )) $(( 84 * G ))
+    disks_overview
+    assert_contains "$(cat "$T/ui.log")" "FORECAST (at the current rate)" "section"
+    assert_contains "$(cat "$T/ui.log")" "full in ~16 days" "line"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

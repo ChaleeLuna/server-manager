@@ -264,6 +264,7 @@ alerts_checks() {
         done
     fi
 
+    (( A_FORECAST )) && al_forecast_check
     (( A_DOCKER )) && al_containers_check
 
     # ---- events since the last run
