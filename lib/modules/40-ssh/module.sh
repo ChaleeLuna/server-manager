@@ -56,7 +56,7 @@ CHANGING THE PORT SAFELY
 
 ELSEWHERE
   Block a user from SSH .. User Management > Access control
-  Who is connected ....... Monitor > Logged-in users
+  Who is connected ....... Live Status > Logged-in users
 
 IF YOU ARE LOCKED OUT
   Use your hosting provider's web console (VNC / serial console)

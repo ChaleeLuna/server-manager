@@ -129,7 +129,7 @@ test_checker_reads_past_header_ending_in_paren() {
 }
 
 test_notags_monitor_network_alerts() {
-    assert_notags /src/lib/modules/10-monitor/module.sh "Monitor"
+    assert_notags /src/lib/modules/10-monitor/module.sh "Live Status"
     assert_notags /src/lib/modules/10-monitor/services.sh "Services" 'Service: $u'
     assert_notags /src/lib/modules/15-network/module.sh "Network"
     assert_notags /src/lib/modules/15-network/network.sh "DNS servers" "Speed test"

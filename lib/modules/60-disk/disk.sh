@@ -114,7 +114,7 @@ deleted_open_files() {
             echo "No big deleted files are held open. Good."
         else
             echo "These files were deleted, but a program still has them open, so the"
-            echo "space is NOT free yet. Restart the program (Monitor > Services) to"
+            echo "space is NOT free yet. Restart the program (Live Status > Services) to"
             echo "free it."
             echo
             { printf 'SIZE\tPID\tPROGRAM\tDELETED FILE\n'

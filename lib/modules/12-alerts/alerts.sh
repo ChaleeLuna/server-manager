@@ -237,7 +237,7 @@ alerts_checks() {
     fi
     if (( A_SERVICE )); then
         for s in $(failed_services); do
-            alert_problem "svc-$s" "Service $s has FAILED. See: Monitor > Services > Failed services."
+            alert_problem "svc-$s" "Service $s has FAILED. See: Live Status > Services > Failed services."
         done
     fi
     if (( A_UPDATES )); then

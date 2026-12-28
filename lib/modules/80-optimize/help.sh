@@ -44,7 +44,7 @@ WHAT LOAD MEANS
   Load above it = programs wait in a queue, the server feels slow.
 
 WHAT TO DO
-  Find the busy program (Monitor > Top processes). A stuck one can be
+  Find the busy program (Live Status > Top processes). A stuck one can be
   stopped; a busy website may need more CPU or caching.
 EOF
         ;;
@@ -220,7 +220,7 @@ optimize_help() {
     ui_text "Help: Optimization" <<'EOF'
 WHERE TO START
   1. Optimization check - fix the [!!] and [!] items.
-  2. Monitor > Overview - look at it when the server feels slow.
+  2. Live Status > Overview - look at it when the server feels slow.
   3. Every month: run the Optimization check again.
 
 WHAT THIS MENU DOES
@@ -229,16 +229,16 @@ WHAT THIS MENU DOES
   Changes made        every setting this tool changed, with undo.
 
 RELATED MENUS
-  Monitor             CPU, RAM, disks, ports, services, top programs.
+  Live Status         CPU, RAM, disks, ports, services, top programs.
   Disk Manager        biggest folders / files, free disk space.
   RAM Manager         memory per app, memory limits, swap.
   Updates             package and security updates, reboot.
 
 WHEN THE SERVER IS SLOW
-  CPU load high?     Monitor > Top processes -> which program?
+  CPU load high?     Live Status > Top processes -> which program?
   Memory full?       RAM Manager > Memory status, add swap.
   Disk full?         Disk Manager > Free disk space.
-  A site is down?    Monitor > Services > Failed services.
+  A site is down?    Live Status > Services > Failed services.
 
 WHERE CHANGES ARE STORED
   Kernel settings  /etc/sysctl.d/90-server-manager-*.conf

@@ -35,7 +35,7 @@ network_help() {
     ui_text "Help: Network" <<'EOF'
 WEBSITE / SERVER NOT REACHABLE? IN THIS ORDER
   1. Internet check   shows which step fails.
-  2. Monitor > Open ports   is the program listening, is it public?
+  2. Live Status > Open ports   is the program listening, is it public?
   3. Security > Firewall    is the port allowed?
   4. DNS lookup       does the domain point to this server's
                       public IP (Network information)?

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # =============================================================================
-#  Monitor - see what the server is doing: CPU, RAM, swap, disk, network,
+#  Live Status - see what the server is doing: CPU, RAM, swap, disk, network,
 #  ports, services, processes
 # =============================================================================
 
@@ -10,7 +10,7 @@ monitor_menu() {
     local c ram avail
     while :; do
         ram=$(ram_kb); avail=$(avail_kb)
-        c=$(UI_NOTAGS=1 ui_menu "Monitor" "Load $(load15) on $(cores) core(s)   RAM $(human_kb $(( ram - avail ))) / $(human_kb "$ram")   Disk / $(df -P / | awk 'NR == 2 {print $5}')
+        c=$(UI_NOTAGS=1 ui_menu "Live Status" "Load $(load15) on $(cores) core(s)   RAM $(human_kb $(( ram - avail ))) / $(human_kb "$ram")   Disk / $(df -P / | awk 'NR == 2 {print $5}')
 Failed services: $(failed_services | wc -l)   Logged in: $(who | wc -l)
 Everything here only shows, unless the item says otherwise. Start with: Overview" \
             overview "Overview - CPU, RAM, disk, network on one screen (l = live)" \
@@ -35,7 +35,7 @@ Everything here only shows, unless the item says otherwise. Start with: Overview
 }
 
 monitor_help() {
-    ui_text "Help: Monitor" <<'EOF'
+    ui_text "Help: Live Status" <<'EOF'
 CPU %
   How busy the processors are right now (all cores together).
   Short peaks to 100% are normal; staying above 80% = too busy.
@@ -67,4 +67,4 @@ SERVICES
 EOF
 }
 
-register_module "Monitor" "CPU, RAM, disk, ports, services" monitor_menu
+register_module "Live Status" "CPU, RAM, disk, ports, services" monitor_menu
