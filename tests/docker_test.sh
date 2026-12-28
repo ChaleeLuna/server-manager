@@ -491,4 +491,39 @@ test_unlimited_ignores_other_drivers() {
     assert_eq a "$(dk_unlimited)" "only json-file without max-size"
 }
 
+# --- round 3: containers stopped on purpose -------------------------------------------
+test_stop_marks_and_start_clears() {
+    _dk_do stop web; assert_true "marked" docker_stopped_on_purpose web
+    _dk_do start web; assert_false "cleared" docker_stopped_on_purpose web
+    _dk_do stop web; _dk_do restart web; assert_false "restart clears" docker_stopped_on_purpose web
+}
+test_failed_stop_does_not_mark() {
+    _docker_reply() { [[ $1 == stop ]] && return 1; return 0; }
+    _dk_do stop web; assert_false "not marked" docker_stopped_on_purpose web
+}
+test_db_stop_marks_db_start_clears() {
+    mkdir -p "$DB_DIR"; touch "$DB_COMPOSE"
+    db_stop; assert_true "db marked" docker_stopped_on_purpose "$DB_CT"
+    db_wait_healthy() { return 0; }
+    db_start; assert_false "db cleared" docker_stopped_on_purpose "$DB_CT"
+    db_stop; db_restart; assert_false "db restart clears" docker_stopped_on_purpose "$DB_CT"
+}
+test_deploy_up_clears_app_containers() {
+    APP_NAME=shop APP_COMPOSE=compose.yml
+    docker_mark_stopped sm-shop-web-1
+    _docker_reply() { [[ $* == *" ps -a --format"* ]] && echo sm-shop-web-1; return 0; }
+    local out; out=$(dp_up "$T/rel"); assert_eq 0 $? "up ok"
+    assert_false "cleared after deploy" docker_stopped_on_purpose sm-shop-web-1
+    assert_eq "" "$out" "no names printed"
+}
+test_deploy_up_keeps_up_failure() {
+    APP_NAME=shop APP_COMPOSE=compose.yml
+    _docker_reply() { [[ $* == *" up -d"* ]] && return 1; return 0; }
+    dp_up "$T/rel"; assert_eq 1 $? "failure kept"
+}
+test_marker_refuses_bad_names() {
+    docker_mark_stopped "../x"; docker_mark_stopped ""
+    assert_eq "" "$(ls -A "$STATE_DIR/stopped-on-purpose" 2>/dev/null)" "nothing written"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

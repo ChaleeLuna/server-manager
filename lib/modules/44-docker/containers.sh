@@ -91,7 +91,11 @@ _dk_mask() { local a; if a=$(_dk_app_of "$1"); then dp_mask "$a"; else cat; fi; 
 # _dk_do <verb> <name>  - docker start|stop|restart; shows the docker error on failure
 _dk_do() {
     local out
-    if out=$(docker "$1" "$2" 2>&1); then log "OK   docker $1 $2"; return 0; fi
+    if out=$(docker "$1" "$2" 2>&1); then
+        log "OK   docker $1 $2"
+        if [[ $1 == stop ]]; then docker_mark_stopped "$2"; else docker_unmark_stopped "$2"; fi
+        return 0
+    fi
     log "FAIL docker $1 $2 :: $out"
     ui_msg "Container: $2" "Could not $1 $2:
 $out"

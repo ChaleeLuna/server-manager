@@ -95,7 +95,14 @@ dp_build() {
     return $rc
 }
 
-dp_up() { dp_compose "$1" up -d --remove-orphans; }
+# dp_up <release dir>  - start the app; its containers count as running on purpose again
+dp_up() {
+    dp_compose "$1" up -d --remove-orphans || return
+    local names; names=$(dp_compose "$1" ps -a --format "{{.Name}}" 2>/dev/null)
+    # shellcheck disable=SC2086
+    docker_unmark_stopped $names
+    return 0
+}
 
 dp_http_ok() {
     local code

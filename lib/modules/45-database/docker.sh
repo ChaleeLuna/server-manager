@@ -104,9 +104,9 @@ Next: Databases and DB users."
     return 1
 }
 
-db_start()   { db_need_docker || return 1; db_compose up -d >/dev/null 2>&1 && db_wait_healthy && log "database: started"; }
-db_stop()    { db_need_docker || return 1; db_compose stop >/dev/null 2>&1 && log "database: stopped"; }
-db_restart() { db_need_docker || return 1; db_compose restart >/dev/null 2>&1 && db_wait_healthy && log "database: restarted"; }
+db_start()   { db_need_docker || return 1; db_compose up -d >/dev/null 2>&1 && docker_unmark_stopped "$DB_CT" && db_wait_healthy && log "database: started"; }
+db_stop()    { db_need_docker || return 1; db_compose stop >/dev/null 2>&1 && docker_mark_stopped "$DB_CT" && log "database: stopped"; }
+db_restart() { db_need_docker || return 1; db_compose restart >/dev/null 2>&1 && docker_unmark_stopped "$DB_CT" && db_wait_healthy && log "database: restarted"; }
 
 # db_status_text  - screen text for Status
 db_data_size() { du -sh "$DB_DATA" 2>/dev/null | cut -f1; }
