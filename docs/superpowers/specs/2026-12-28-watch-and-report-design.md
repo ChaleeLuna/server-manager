@@ -1,6 +1,6 @@
 # Container alerts, disk forecast, restore test, morning report - design (round 3 of 5)
 
-Date: 2026-12-28 · Status: waiting for the owner's review · Branch: `watch-and-report`
+Date: 2026-12-28 · Status: approved by the owner · Branch: `watch-and-report`
 
 ## Why
 The owner runs one server alone. They found out about the full disk only when installs
