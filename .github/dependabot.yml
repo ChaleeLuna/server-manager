@@ -3,11 +3,11 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /repository-template/frontend
+    directories: [/repository-template/frontend, /repository-template-node/frontend, /repository-template-node/backend]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups:
-      frontend: { patterns: ["*"], update-types: [minor, patch] }
+      npm: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: uv
     directory: /repository-template/backend
     schedule: { interval: weekly }
@@ -15,13 +15,13 @@ updates:
     groups:
       backend: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: docker
-    directories: [/repository-template/frontend, /repository-template/backend]
+    directories: [/repository-template/frontend, /repository-template/backend, /repository-template-node/frontend, /repository-template-node/backend]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups:
       images: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: github-actions
-    directories: [/, /repository-template/.github/workflows]
+    directories: [/, /repository-template/.github/workflows, /repository-template-node/.github/workflows]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     groups:

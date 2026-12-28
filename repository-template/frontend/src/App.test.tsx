@@ -14,6 +14,7 @@ function answer(status: number, body: string) {
 test("shows the API and database state", async () => {
   answer(200, '{"status":"ok","database":"off"}');
   render(<App />);
+  expect(screen.getByRole("heading").textContent).toBe("Hello World");
   expect(await screen.findByText("API: ok, database: off")).toBeTruthy();
 });
 

@@ -1,0 +1,21 @@
+# Push to main -> this app's runner on the server -> server-manager deploys it.
+# Nothing to edit: the repo's name is the app's name in server-manager.
+# Tool not in /opt/server-manager? Set the repo variable SERVER_MANAGER_DIR.
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    if: ${{ !github.event.repository.is_template }}
+    runs-on: [self-hosted, "sm-${{ github.event.repository.name }}"]
+    concurrency: deploy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo "$TOOL/server-manager.sh" --deploy "$APP"
+        env:
+          TOOL: ${{ vars.SERVER_MANAGER_DIR || '/opt/server-manager' }}
+          APP: ${{ github.event.repository.name }}

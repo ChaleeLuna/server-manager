@@ -1,7 +1,8 @@
 # Instructions for AI assistants
 
-A web app (React + FastAPI) deployed by **server-manager** to one server that runs many
-such apps. Read this before changing anything. People read README.md (Thai); answer the
+A web app (React + an API backend) deployed by **server-manager** to one server that runs many
+such apps. Read this before changing anything. **Read `backend/AGENTS.md` as well**: it has the backend's
+files, commands and update steps. People read README.md (Thai); answer the
 owner in the language they write in.
 
 This file is copied into every project made from the template. If the repo is a project
@@ -14,9 +15,8 @@ heading in CHANGELOG.md.
 |---|---|
 | `frontend/src/` | React app. `api.ts` holds every call to the backend |
 | `frontend/nginx/default.conf` | the only way in: serves the page, sends `/api/` to the backend |
-| `backend/app/main.py` | FastAPI routes, all under `/api` |
-| `backend/app/db.py`, `backend/app/models.py` | database connection, tables |
-| `backend/migrations/` | Alembic migrations, run by `backend/start.sh` before serving |
+| `backend/` | the API, all routes under `/api`; see `backend/AGENTS.md` |
+| `backend/migrations/` | database migrations, run when the backend starts |
 | `docker-compose.prod.yml` | what the server runs |
 | `docker-compose.yml` | development only |
 | `scripts/check.sh` | every check; also what CI runs |
@@ -32,16 +32,13 @@ Only Docker is needed; do not install Node or Python packages on the host.
 
 ```sh
 scripts/check.sh                # run before every commit; exit 0 = good
-docker compose up --build       # development: http://localhost:5173, API pages :8000/api/docs
-docker compose exec backend alembic revision --autogenerate -m "add orders"
-docker compose exec backend alembic upgrade head
+docker compose up --build       # development: http://localhost:5173, API on :8000
 ```
 
-Add or update packages (this keeps the lock files right):
+Add or update a frontend package (this keeps the lock file right):
 
 ```sh
 docker compose run --rm --no-deps -v "$PWD/frontend:/app" -v /app/node_modules frontend npm install <package>
-docker compose run --rm --no-deps backend uv add <package>
 ```
 
 ## Rules
@@ -74,7 +71,8 @@ Breaking one of these breaks a deploy, or another app on the same server.
 
 ## Making a change
 
-1. Write or change a test first (`backend/tests/`, `frontend/src/*.test.tsx`).
+1. Write or change a test first (`frontend/src/*.test.tsx`; the backend's are named in
+   `backend/AGENTS.md`).
 2. Make the change. Keep it small and follow the code around it.
 3. Run `scripts/check.sh`.
 4. Work on a branch and open a pull request. **A push to `main` goes live**, so push or merge
@@ -85,7 +83,7 @@ Breaking one of these breaks a deploy, or another app on the same server.
 Do this when asked for a security update, when the weekly check fails, or when Dependabot
 opens a pull request.
 
-1. **Look.** Run `scripts/check.sh`; it runs `npm audit` (high and critical) and `pip-audit`.
+1. **Look.** Run `scripts/check.sh`; it looks up known vulnerabilities in both lock files.
    Read the open ones on GitHub too:
    `gh pr list --author "app/dependabot"` and
    `gh api "repos/{owner}/{repo}/dependabot/alerts?state=open"`.
@@ -95,11 +93,10 @@ opens a pull request.
    - Frontend: the `npm install <package>@<version>` command above. For a package that another
      one brings in: `npm update <package>`, then `overrides` in `package.json` as a last resort.
      Never `npm audit fix --force`.
-   - Backend: `uv lock --upgrade-package <package>`, run like `uv add` above.
+   - Backend: see `backend/AGENTS.md`.
    - Images: the exact tags in `frontend/Dockerfile` and `backend/Dockerfile`. Never `latest`.
-     `python` is there twice; keep both the same.
+     An image named twice in a file keeps the same tag in both places.
    - Actions: the full commit of the release, with its version in a comment.
-   - `pip-audit` itself: `PIP_AUDIT` in `scripts/check.sh`.
    - PostgreSQL: the server's own comes from server-manager (Database > Upgrade). The
      tag here is for development and checks; keep the same major version as the server.
 4. **For a new major version,** read its release notes, say what changes, and do it in a pull
@@ -113,7 +110,7 @@ opens a pull request.
 7. After the merge, server-manager deploys, checks, and rolls back by itself on failure. The
    result comes on Telegram and in the `deploy` workflow.
 
-Also look, about every three months: is the Python, Node and nginx version still supported;
+Also look, about every three months: are the language, Node and nginx versions still supported;
 are the container settings in `docker-compose.prod.yml` (`no-new-privileges`, `cap_drop`,
 non-root users) still there; is any secret in Git.
 
@@ -124,5 +121,5 @@ non-root users) still there; is any secret in Git.
   "For existing projects" steps of each newer version, oldest first, keeping the project's own
   changes. Copy those changelog entries over as well.
 - **In the template:** do not edit the GitHub template repo. Its source is
-  `repository-template/` in the server-manager repo; `docs/repository-template.md` there says
+  `repository-template/` or `repository-template-node/` in the server-manager repo; `docs/repository-template.md` there says
   how to change and publish it.

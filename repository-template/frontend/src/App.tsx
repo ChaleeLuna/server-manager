@@ -11,7 +11,7 @@ export default function App() {
 
   return (
     <main>
-      <h1>Web app</h1>
+      <h1>Hello World</h1>
       {failed && <p role="alert">The API does not answer.</p>}
       {!failed && !health && <p>Loading…</p>}
       {health && (

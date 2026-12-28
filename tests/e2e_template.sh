@@ -5,6 +5,7 @@
 #   E2E=$PWD/.superpowers/e2e-template; mkdir -p "$E2E"
 #   docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock \
 #     -v "$PWD:/src:ro" -v "$E2E:$E2E" -e E2E="$E2E" server-manager-test bash /src/tests/e2e_template.sh
+#   -e TEMPLATE=repository-template-node tests the Node.js one
 # shellcheck disable=SC1090,SC1091,SC2034
 set -u; : "${E2E:?set it as shown above}"
 command -v docker >/dev/null || { apt-get update -qq && apt-get install -y -qq docker-cli docker-compose docker-buildx >/dev/null; } 2>&1 | tail -2
@@ -47,7 +48,7 @@ make_app() { # <a|b> <local port>
         "$n" "$2" "$1" >"$DP_APPS_DIR/$n/app.conf"
     printf 'DATABASE_URL=postgresql://postgres:e2epassword@%s:5432/%s\n' "$DB_CT" "$1" >"$DP_APPS_DIR/$n/.env"
     ws=$DP_RUNNER_DIR/$n/_work/$n/$n; mkdir -p "$ws"
-    cp -R /src/repository-template/. "$ws"
+    cp -R "/src/${TEMPLATE:-repository-template}/." "$ws"
     git -C "$ws" init -q && git -C "$ws" add -A &&
         git -C "$ws" -c user.email=t@t -c user.name=t commit -qm "$n" &&
         git -C "$ws" update-ref refs/remotes/origin/main HEAD

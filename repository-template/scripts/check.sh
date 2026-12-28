@@ -28,8 +28,9 @@ rules() {       # what server-manager and running next to other apps ask for
 }
 frontend() { docker build --target test -t "$project-web" frontend; }
 backend()  { docker build --target test -t "$project-api" backend; }
-audit_npm() { docker run --rm "$project-web" npm audit --audit-level=high; }
-audit_pip() {
+audit_frontend() { docker run --rm "$project-web" npm audit --audit-level=high; }
+audit_backend() {
+    if [[ -f backend/package-lock.json ]]; then docker run --rm "$project-api" npm audit --audit-level=high; return; fi
     docker run --rm "$project-api" sh -c "uv export -q --frozen --no-emit-project -o /tmp/r.txt &&
         uv tool run -q $PIP_AUDIT --disable-pip --require-hashes -r /tmp/r.txt"
 }
@@ -54,5 +55,5 @@ together() {
     done
 }
 together rules frontend backend run_stack
-[[ ${1:-} == --fast || $failed == 1 ]] || together audit_npm audit_pip
+[[ ${1:-} == --fast || $failed == 1 ]] || together audit_frontend audit_backend
 exit "$failed"

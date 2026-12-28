@@ -1,0 +1,15 @@
+# Used by check.sh only: the production stack with a throwaway database
+services:
+  backend:
+    env_file: !reset []
+    environment: { DATABASE_URL: "postgresql://app:app@db:5432/app" }
+    depends_on:
+      db: { condition: service_healthy }
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: app, POSTGRES_DB: app }
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app"]
+      interval: 1s
+      retries: 30

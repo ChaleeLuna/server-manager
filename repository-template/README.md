@@ -4,6 +4,11 @@
 
 ## เริ่มโปรเจ็กใหม่
 
+**วิธีเร็วที่สุด:** บน server เปิด server-manager > Deploy > Apps > **Create app**
+ระบบสร้าง repo, database, runner, deploy และเปิดออนไลน์ให้ แล้วค่อย `git clone` มาทำต่อ
+
+**ทำเอง** (ไม่ต้องใช้ GitHub token):
+
 1. **สร้าง repo:** GitHub > New repository > ช่อง *Repository template* เลือก `web-app-template`
    - ตั้งเป็น **Private**
    - ชื่อใช้ได้เฉพาะ a-z, 0-9 และ `-` ขึ้นต้นด้วยตัวอักษร ยาวไม่เกิน 31 ตัว เช่น `shop`
@@ -17,7 +22,7 @@
 
 ### ตั้งค่าครั้งเดียวต่อ repo
 
-template คัดลอกการตั้งค่าของ GitHub มาให้ไม่ได้ ต้องเปิดเอง:
+Create app เปิดให้แล้ว ถ้าสร้าง repo เองต้องเปิดเอง เพราะ template คัดลอกการตั้งค่าของ GitHub มาไม่ได้:
 
 - Settings > Advanced Security: เปิด **Dependabot alerts** และ **Dependabot security updates**
 
@@ -38,4 +43,4 @@ scripts/check.sh             # ตรวจทุกอย่างก่อน 
 
 ## ให้ AI ช่วย
 
-กฎและขั้นตอนทั้งหมดอยู่ใน [AGENTS.md](AGENTS.md) ซึ่ง Claude Code อ่านให้เองผ่าน `CLAUDE.md`
+กฎและขั้นตอนทั้งหมดอยู่ใน [AGENTS.md](AGENTS.md) และ [backend/AGENTS.md](backend/AGENTS.md) ซึ่ง Claude Code อ่านให้เองผ่าน `CLAUDE.md`
