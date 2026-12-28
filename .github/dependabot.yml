@@ -1,0 +1,28 @@
+# The template's updates; same rules as repository-template/.github/dependabot.yml. New
+# versions wait 7 days, security updates do not.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /repository-template/frontend
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      frontend: { patterns: ["*"], update-types: [minor, patch] }
+  - package-ecosystem: uv
+    directory: /repository-template/backend
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      backend: { patterns: ["*"], update-types: [minor, patch] }
+  - package-ecosystem: docker
+    directories: [/repository-template/frontend, /repository-template/backend]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      images: { patterns: ["*"], update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directories: [/, /repository-template/.github/workflows]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }

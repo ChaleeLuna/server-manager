@@ -1,0 +1,22 @@
+# Checks repository-template/ here; its own workflows only run in repos made from it
+name: template
+on:
+  pull_request:
+    paths: ["repository-template/**", ".github/workflows/template.yml"]
+  push:
+    branches: [main]
+    paths: ["repository-template/**", ".github/workflows/template.yml"]
+  schedule:
+    - cron: "47 2 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: repository-template/scripts/check.sh
