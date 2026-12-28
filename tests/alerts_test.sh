@@ -500,4 +500,99 @@ test_rt_alerts_run_starts_it_when_due() {
     assert_eq 1 "$(wc -l <"$T/spawn.log")" "started once"
 }
 
+# --- Task 7: morning report -------------------------------------------------------------
+_rep() { alerts_load; security_updates_count() { echo "${SEC:-0}"; }; disk_usage_list() { echo "62 /"; }; al_report_text; }
+_active() { printf '%s %s\n%s\n' "$(date +%s)" "$(date +%s)" "$2" >"$AL_STATE/active/$1"; }
+
+test_report_all_good() {
+    local r; r=$(_rep)
+    assert_eq "☀️ $(hostname) - $(date '+%a %d %b')" "$(head -n1 <<<"$r")" "first line"
+    assert_contains "$r" "✅ All good" "all good"
+    assert_not_contains "$r" "⚠️" "nothing to do"
+    assert_contains "$r" "Disk: / 62% (" "disk line"
+}
+test_report_active_problem_on_top() {
+    _active disk-_ "Disk / is 95% full (limit 90%). Free space: Disk Manager."
+    local r; r=$(_rep)
+    assert_eq "⚠️ Disk / is 95% full (limit 90%). Free space: Disk Manager." "$(sed -n 2p <<<"$r")" "on top"
+    assert_contains "$r" "✅ Nothing else needs you." "rest ok"
+}
+_db_on() { mkdir -p "$DB_DIR"; touch "$DB_COMPOSE"; echo "DB_SCHEDULE=03:00" >"$DB_CONF"; }
+test_report_db_backup_failed() {
+    _db_on; echo "$(date +%F) 03:00 FAILED shop" >"$STATE_DIR/db-last-backup"
+    assert_contains "$(_rep)" "⚠️ Database backup FAILED 03:00: shop. See: Database > Backup now." "failed"
+}
+test_report_db_backup_too_old() {
+    _db_on; echo "$(date -d '-3 days' +%F) 03:00 OK 1 database(s)" >"$STATE_DIR/db-last-backup"
+    assert_contains "$(_rep)" "⚠️ Database backup is 3 days old. See: Database > Backup schedule." "old"
+}
+test_report_db_backup_never_ran() {
+    _db_on
+    assert_contains "$(_rep)" "⚠️ Database backup has not run yet. See: Database > Backup schedule." "never"
+}
+test_report_server_backup_partial() {
+    echo "SB_SCHEDULE=03:30" >"$SB_CONF"
+    echo "$(date +%F) 03:30 PARTIAL: no database dump (x) - 1M, Drive: OK" >"$STATE_DIR/server-last-backup"
+    local r; r=$(_rep)
+    assert_contains "$r" "⚠️ Server backup PARTIAL 03:30: no database dump (x) - 1M, Drive: OK. See: Server backup." "partial"
+    assert_contains "$r" "Backups: Server PARTIAL 03:30" "backups line"
+}
+test_report_backups_line() {
+    _db_on; echo "$(date +%F) 03:00 OK 1 database(s)" >"$STATE_DIR/db-last-backup"
+    echo "SB_SCHEDULE=03:30" >"$SB_CONF"; echo "$(date -d yesterday +%F) 03:30 OK 5M, Drive: OK" >"$STATE_DIR/server-last-backup"
+    assert_contains "$(_rep)" "Backups: DB OK 03:00 · Server OK $(date -d yesterday '+%d %b') 03:30" "line"
+}
+test_report_no_backup_lines_without_db() {
+    assert_not_contains "$(_rep)" "Backups:" "no line"
+}
+test_report_restore_failed() {
+    echo "2026-12-27 05:00 FAILED shop - 2 of 3 tables" >"$STATE_DIR/restore-test-last"
+    local r; r=$(_rep)
+    assert_contains "$r" "⚠️ Restore test FAILED 2026-12-27 05:00: shop - 2 of 3 tables. See: Alerts > Restore test." "warn"
+    assert_contains "$r" "Restore test: FAILED 2026-12-27 05:00 (shop - 2 of 3 tables)" "line"
+}
+test_report_restore_not_run_yet() {
+    assert_contains "$(_rep)" "Restore test: not run yet (Sun 05:00)" "not yet"
+}
+test_report_updates_not_twice() {
+    _active secupd "3 security updates are waiting. Install: Updates."
+    SEC=3; local r; r=$(_rep)
+    assert_eq 1 "$(grep '⚠️' <<<"$r" | grep -c 'security updates')" "one warning"
+    assert_contains "$r" "Updates: 3 security updates waiting" "updates line"
+}
+test_report_updates_warn() {
+    SEC=2; assert_contains "$(_rep)" "⚠️ 2 security updates waiting. Install: Updates." "warn"
+}
+test_report_last_24h_counts() {
+    { echo "$(date -d '-30 hours' '+%F %T') [root] ALERT sent: old one"
+      echo "$(date -d '-2 hours' '+%F %T') [root] ALERT sent: Disk / is 95% full"
+      echo "$(date -d '-1 hours' '+%F %T') [root] ALERT sent: SSH login: root from 1.2.3.4 (publickey)"
+      echo "$(date -d '-1 hours' '+%F %T') [root] ALERT sent: Server started (booted x)"
+      echo "$(date -d '-1 hours' '+%F %T') [root] ALERT resolved: Disk / is 95% full"; } >"$LOG_FILE"
+    _active disk-_ "x"
+    assert_contains "$(_rep)" "Last 24 h: 1 alerts (1 still open), 1 SSH login(s), rebooted 1x" "counts"
+}
+test_report_without_log_file() {
+    rm -f "$LOG_FILE"
+    assert_contains "$(_rep)" "Last 24 h: 0 alerts (0 still open), 0 SSH login(s), rebooted 0x" "zeros"
+}
+test_report_containers_line() {
+    _ct "/web|running|false|0|false||0|always"
+    assert_contains "$(_rep)" "Containers: 1 running · 0 problems" "line"
+    DOCKER_DOWN=1; assert_contains "$(_rep)" "Containers: Docker is not running" "down"
+}
+test_report_short() {
+    _active a "one"; _active b "two"; _active c "three"; _db_on; SEC=4
+    echo "SB_SCHEDULE=03:30" >"$SB_CONF"
+    (( $(_rep | wc -l) <= 15 )) || _fail "too long: $(_rep | wc -l) lines"
+}
+test_daily_report_sends_morning_report() {
+    _only; DAILY_REPORT=00:00; alerts_save
+    security_updates_count() { echo 0; }
+    alerts_run >/dev/null
+    assert_contains "$(_tg)" "☀️" "sent"
+    assert_not_contains "$(_tg)" "Daily report -" "old report gone"
+    assert_eq "$(date +%F)" "$(cat "$AL_STATE/daily_sent")" "once a day"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

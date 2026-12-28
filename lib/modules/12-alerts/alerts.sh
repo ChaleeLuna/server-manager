@@ -309,9 +309,7 @@ alerts_daily_report() {
     local today; today=$(date +%F)
     [[ $(date +%H:%M) > "$DAILY_REPORT" || $(date +%H:%M) == "$DAILY_REPORT" ]] || return 0
     [[ $(cat "$AL_STATE/daily_sent" 2>/dev/null) == "$today" ]] && return 0
-    sample_usage
-    if tg_send "📊 <b>Daily report - $(_al_host)</b>
-<pre>$(dashboard_render 0 | tg_html | cut -c1-80 | head -n 45)</pre>"; then
+    if alerts_morning_report; then
         echo "$today" >"$AL_STATE/daily_sent"
         AL_REPORT+=("daily report sent")
     fi
