@@ -70,6 +70,34 @@ test_mask_hides_secrets_by_shape() {
     assert_eq "Authorization: Bearer ***" "$(echo 'Authorization: Bearer ey.J_x-1' | wb_mask)" "bearer"
     assert_eq "Failed password for root from 1.2.3.4" "$(echo 'Failed password for root from 1.2.3.4' | wb_mask)" "ssh lines stay readable"
 }
+test_mask_more_shapes() {
+    local in want
+    while IFS='~' read -r in want; do
+        assert_eq "$want" "$(printf '%s\n' "$in" | wb_mask)" "$in"
+    done <<'CASES'
+AWS_SECRET_ACCESS_KEY=abc/def+1 x~AWS_SECRET_ACCESS_KEY=*** x
+SECRET_KEY='one two' x~SECRET_KEY='***' x
+password="my long pass" x~password="***" x
+{\"password\":\"hunter2\",\"b\":1}~{\"password\":\"***\",\"b\":1}
+DB_PASS=hunter2 x~DB_PASS=*** x
+postgres://u:p@ss@h/d~postgres://u:***@h/d
+Authorization: Basic dXNlcjpwYXNz~Authorization: Basic ***
+COMMAND=/bin/tool --password hunter2 -v~COMMAND=/bin/tool --password *** -v
+STATEMENT: ALTER ROLE a PASSWORD 'hunter 2';~STATEMENT: ALTER ROLE a PASSWORD '***';
+clone with ghp_0123456789abcdefghijABCDEFGHIJ012345 ok~clone with *** ok
+bot12345678:AAH-abcdefghijklmnopqrstuvwxyz_12345/send~bot***/send
+up --authkey tskey-auth-kAbC12CNTRL-xyz~up --authkey ***
+tokens: 512, PWD=/root ; USER=root~tokens: 512, PWD=/root ; USER=root
+Accepted password for yod from 1.2.3.4~Accepted password for yod from 1.2.3.4
+password authentication failed for user "app"~password authentication failed for user "app"
+CASES
+}
+test_secret_on_the_cut_is_hidden() {
+    _secrets
+    tail() { printf '%*s%s\n' 1995 '' envsecret123; }
+    local a; a=$(wb_log tool); unset -f tail
+    assert_eq "" "$(jq -r '.lines[0]' <<<"$a" | grep -o 'env')" "no half of a secret at the end of a long line"
+}
 test_mask_without_secrets_passes_text() {
     assert_eq "$(printf 'one\ntwo')" "$(printf 'one\ntwo\n' | wb_mask)" "unchanged"
 }

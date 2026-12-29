@@ -18,10 +18,17 @@ wb_secrets() {
     return 0
 }
 
-# wb_mask  - stdin -> stdout without secrets
+# wb_mask  - stdin -> stdout without secrets: the known ones, then what looks like one
 wb_mask() {
+    local name='(password|passwd|passphrase|secret|token|(api|access|private)[_-]?key|[_-]pass)(key|[_-][A-Za-z0-9_-]+)?'
+    local is="${name}(\\\\*[\"'])?[[:space:]]*[=:][[:space:]]*"          # also inside JSON inside JSON: \"password\":
     mask_values <(wb_secrets) | sed -E \
-        -e 's#(://[^:/@[:space:]]*):[^@/[:space:]]+@#\1:***@#g' \
-        -e 's#(Bearer[[:space:]]+)[A-Za-z0-9._~+/=-]+#\1***#gI' \
-        -e "s#((password|passwd|secret|token|api[_-]?key)[\"']?[[:space:]]*[=:][[:space:]]*[\"']?)[^[:space:]\"'\&,;]+#\1***#gI"
+        -e 's#(://[^:/@[:space:]]*):[^/[:space:]]+@#\1:***@#g' \
+        -e 's#((Bearer|Basic)[[:space:]]+)[A-Za-z0-9._~+/=-]{6,}#\1***#gI' \
+        -e "s#(${is}\\\\*\")([^\"\\\\]|\\\\[^\"])*#\\1***#gI" \
+        -e "s#(${is}')[^']*#\\1***#gI" \
+        -e "s#(${is})[^][:space:]\"'\\\\\&,;*][^[:space:]\"'\&,;]*#\\1***#gI" \
+        -e "s#(password[[:space:]]+')[^']*#\\1***#gI" \
+        -e 's#(--?(password|passwd|pass|token|secret)[[:space:]]+)[^[:space:]]+#\1***#gI' \
+        -e 's#(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}|tskey-[A-Za-z0-9-]+|[0-9]{8,10}:[A-Za-z0-9_-]{35,}#***#g'
 }

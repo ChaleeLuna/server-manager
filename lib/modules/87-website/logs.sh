@@ -37,7 +37,7 @@ wb_log() {
         app:*) tail -n "$n" -- "$STATE_DIR/deploy-${id#app:}.log" ;;
         ct:*)  docker logs --tail "$n" -t "${id#ct:}" 2>&1 ;;
         svc:*) journalctl -u "${id#svc:}" --no-pager -q -n "$n" ;;
-    esac | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\000-\010\013-\037' | cut -c1-2000 | wb_mask |
+    esac | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g' | tr -d '\000-\010\013-\037' | cut -c1-20000 | wb_mask | cut -c1-2000 |
         jq -R -s -c --arg id "$id" --argjson new "$new" \
             '{id: $id, newest_first: $new, lines: (rtrimstr("\n") | if . == "" then [] else split("\n") end | if $new then reverse else . end)}'
 }
