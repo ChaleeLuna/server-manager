@@ -24,7 +24,7 @@ it is asked for as before.
 
 - Repos: GraphQL `viewer.repositories` (one call per 100, at most 500, archived ones left out).
 - Services and ports: `docker compose config --no-interpolate` on the file; ports come from
-  `ports`, `expose` and the `EXPOSE` lines of the service's Dockerfile.
+  `ports`, `expose`, the address in the health check and the `EXPOSE` lines of the service's Dockerfile.
 - Hostname: the domain is chosen, only the name in front of it is typed (`@` = the domain itself).
 
 Edit app: service and port come from the release that runs now; branch asks for the token.

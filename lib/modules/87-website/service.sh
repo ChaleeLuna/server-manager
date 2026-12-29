@@ -109,6 +109,13 @@ wb_ts_owner() {
     wb_valid_owner "$o" && echo "$o"
 }
 
+# wb_ask_owner <title> <current>  - prints one of the accounts in the tailnet
+wb_ask_owner() {
+    local o items=()
+    while read -r o; do wb_valid_owner "$o" && items+=("$o" ""); done < <(tailscale status --json 2>/dev/null | jq -r '.User // {} | .[].LoginName' 2>/dev/null | sort -u)
+    choose "$1" "Which Tailscale account may open the website?" "$2" "The Tailscale log in name that may open the website:" "${items[@]}"
+}
+
 # who already uses the Tailscale port: an app's name, "another program", or nothing
 _wb_port_user() {
     local a
@@ -189,7 +196,7 @@ connected to it yet. First: Deploy > Tailscale > Install, then Log in."; return 
     wb_load; WB_HOST=$host
     used=$(_wb_port_user "$WB_PORT")
     [[ -z $used ]] || { ui_msg "$t" "Port $WB_PORT is already used on Tailscale by $used."; return 1; }
-    WB_OWNER=$(wb_ts_owner) || WB_OWNER=$(ui_input "$t" "Which Tailscale account may open the website (its log in name)?") || return 1
+    WB_OWNER=$(wb_ts_owner) || WB_OWNER=$(wb_ask_owner "$t" "") || return 1
     wb_valid_owner "$WB_OWNER" || { ui_msg "$t" "That is not a Tailscale log in name (name@example.com)."; return 1; }
     ui_yesno "$t" "Turn on the website?
 

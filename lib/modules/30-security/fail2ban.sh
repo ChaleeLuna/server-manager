@@ -106,7 +106,7 @@ f2b_unban_ip() {
 
 f2b_ban() {
     local ip j
-    ip=$(ui_input "Ban IP" "IP address to ban (for the jail's ban time):") || return
+    ip=$(choose_ip "Ban IP" "IP address to ban (for the jail's ban time):" "$(admin_ip)" $(for j in $(f2b_jails); do f2b_banned "$j"; done)) || return
     valid_ip "$ip" || { ui_msg "Ban" "Invalid IP '$ip'."; return; }
     [[ $ip == "$(admin_ip)" ]] && { ui_msg "Not allowed" "That is YOUR address."; return; }
     j=$(f2b_jails | head -n1)
@@ -119,9 +119,13 @@ f2b_settings() {
     local cur_r cur_t cur_f r t f
     cur_r=$(sed -n 's/^maxretry *= *//p' "$F2B_JAIL" 2>/dev/null); cur_t=$(sed -n 's/^bantime *= *//p' "$F2B_JAIL" 2>/dev/null)
     cur_f=$(sed -n 's/^findtime *= *//p' "$F2B_JAIL" 2>/dev/null)
-    r=$(ui_input "fail2ban settings" "Failed logins allowed before a ban:" "${cur_r:-5}") || return
-    f=$(ui_input "fail2ban settings" "...within this time (e.g. 10m, 1h):" "${cur_f:-10m}") || return
-    t=$(ui_input "fail2ban settings" "Ban time (e.g. 1h, 1d, 1w; -1 = forever):" "${cur_t:-1h}") || return
+    r=$(choose_num "fail2ban settings" "Failed logins allowed before a ban:" "${cur_r:-5}" tries 3 5 10 20) || return
+    f=$(choose "fail2ban settings" "...within this time" "${cur_f:-10m}" "...within this time (e.g. 10m, 1h):" \
+        5m "5 minutes" 10m "10 minutes" 30m "30 minutes" 1h "1 hour" 1d "1 day") || return
+    [[ $cur_t == -1 ]] && cur_t=forever
+    t=$(choose "fail2ban settings" "Ban time" "${cur_t:-1h}" "Ban time (e.g. 1h, 1d, 1w, or forever):" \
+        10m "10 minutes" 1h "1 hour" 1d "1 day" 1w "1 week" forever "until you unban it") || return
+    [[ $t == forever ]] && t=-1
     [[ $r =~ ^[0-9]+$ && $f =~ ^[0-9]+[smhdw]?$ && $t =~ ^(-1|[0-9]+[smhdw]?)$ ]] || { ui_msg "fail2ban" "Invalid value."; return; }
     mkdir -p "$(dirname "$F2B_JAIL")"
     cat >"$F2B_JAIL" <<CONF

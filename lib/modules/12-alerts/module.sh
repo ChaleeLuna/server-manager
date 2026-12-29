@@ -161,7 +161,17 @@ alerts_limits() {
             SSHFAIL_COUNT "SSH login limit - $SSHFAIL_COUNT failed logins in $AL_INTERVAL min" \
             REPEAT_HOURS  "Reminder - every $REPEAT_HOURS h while it lasts (0 = never)" \
             FORECAST_DAYS "Disk forecast - alert when full within $FORECAST_DAYS days") || return
-        v=$(ui_input "Alert limits" "New value for $c (now ${!c}):" "${!c}") || continue
+        case $c in
+            DISK_PCT)      v="% used|70 75 80 85 90 95" ;;
+            RAM_FREE_PCT)  v="% free|5 10 15 20 25" ;;
+            LOAD_PER_CORE) v="x cores|1 1.5 2 3 4" ;;
+            SWAP_PCT)      v="% used|25 50 60 75 90" ;;
+            SSHFAIL_COUNT) v="failed logins|10 20 50 100 200" ;;
+            REPEAT_HOURS)  v="hours (0 = never)|0 1 3 6 12 24" ;;
+            *)             v="days|3 7 14 30 60" ;;
+        esac
+        # shellcheck disable=SC2086
+        v=$(choose_num "Alert limits" "New value for $c (now ${!c}):" "${!c}" "${v%|*}" ${v#*|}) || continue
         case $c in
             LOAD_PER_CORE) [[ $v =~ ^[0-9]{1,2}(\.[0-9])?$ && $v != 0 ]] || { ui_msg "Limits" "Use a number like 1.5 or 2"; continue; } ;;
             DISK_PCT|RAM_FREE_PCT|SWAP_PCT) [[ $v =~ ^[0-9]{1,2}$ && $v -ge 1 ]] || { ui_msg "Limits" "Use a number from 1 to 99"; continue; } ;;
@@ -196,10 +206,10 @@ twice in a row = alert 'Website DOWN', and 'resolved' when it is back." \
 
 alerts_daily() {
     local t
-    t=$(ui_input "Daily report" "A short report every day at this time: what needs doing first
+    t=$(choose_time "Daily report" "A short report every day at this time: what needs doing first
 (problems, failed backups, updates), then one line per area
-(HH:MM, server time $(date '+%H:%M %Z')). Empty = no daily report." "$DAILY_REPORT") || return
-    [[ -z $t || $t =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { ui_msg "Daily report" "Use HH:MM, e.g. 08:00"; return; }
+(server time $(date '+%H:%M %Z') now)." "${DAILY_REPORT:-off}" "No daily report") || return
+    [[ $t == off ]] && t=""
     DAILY_REPORT=$t; alerts_save
     mkdir -p "$AL_STATE"; [[ $(date +%H:%M) > "$t" ]] && date +%F >"$AL_STATE/daily_sent"
     ui_msg "Daily report" "$( [[ -n $t ]] && echo "Daily report at $t." || echo "Daily report is off.")"
@@ -215,10 +225,13 @@ Runs only while alerts are ON." \
             when "When - day and time, or off (now: $RESTORE_TEST)" \
             run  "Run now - test the newest backups (can take a while)") || return
         case $c in
-            when) t=$(ui_input "Restore test" "Day and time as Day HH:MM, e.g. Sun 05:00 (server time $(date '+%a %H:%M %Z')),
-or off." "$RESTORE_TEST") || continue
-                  if [[ $t != off && ! $t =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\ ([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then
-                      ui_msg "Restore test" "Use Day HH:MM (Mon ... Sun), e.g. Sun 05:00 - or off."; continue
+            when) t=$(UI_DEFAULT=${RESTORE_TEST% *} ui_menu "Restore test day" "Now: $RESTORE_TEST (server time $(date '+%a %H:%M %Z'))" \
+                      Mon Monday Tue Tuesday Wed Wednesday Thu Thursday Fri Friday Sat Saturday Sun Sunday \
+                      off "No weekly test") || continue
+                  if [[ $t != off ]]; then
+                      c=05:00; [[ $RESTORE_TEST == off ]] || c=${RESTORE_TEST#* }
+                      c=$(choose_time "Restore test" "Every $t at" "$c") || continue
+                      t="$t $c"
                   fi
                   RESTORE_TEST=$t; alerts_save
                   mkdir -p "$AL_STATE"; date +%s >"$AL_STATE/restore_test_at"      # not at once

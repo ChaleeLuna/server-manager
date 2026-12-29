@@ -100,17 +100,32 @@ _pick_service_mem() { # title text
     ui_menu "$1" "$2" "${items[@]}"
 }
 
+# _limit_items <used bytes>  - sets ITEMS: sizes above what is used now, up to the server's RAM
+_limit_items() {
+    local s mb used=$(( ${1:-0} / 1048576 )) total=$(( $(ram_kb) / 1024 ))
+    ITEMS=()
+    for s in 128M 256M 512M 1G 2G 4G 8G 16G 32G 64G; do
+        mb=${s%?}; [[ $s == *G ]] && mb=$(( mb * 1024 ))
+        (( mb > used && mb <= total )) || continue
+        if (( used == 0 )); then ITEMS+=("$s" "")
+        elif (( mb * 10 < used * 15 )); then ITEMS+=("$s" "tight - close to what it uses now")
+        else ITEMS+=("$s" "$(( mb / used )) x what it uses now"); fi
+    done
+}
+
 limit_set() {
-    local svc cur size key
+    local svc cur size key ITEMS
     svc=$(_pick_service_mem "Set memory limit" "Choose the service (biggest first).") || return
     case $svc in
         ssh|sshd|systemd-*|dbus*|user@*)
             ui_msg "Set memory limit" "$svc is a core service - limiting it could lock you out or break the system."; return ;;
     esac
     cur=$(systemctl show -p MemoryCurrent --value "$svc" 2>/dev/null)
-    size=$(ui_input "Set memory limit" "$svc uses $(human_kb $(( ${cur:-0} / 1024 ))) now. Server RAM: $(human_kb "$(ram_kb)").
-New limit, e.g. 512M or 2G. Leave room above normal use - a limit that is
-too low makes the program restart again and again." "") || return
+    [[ $cur =~ ^[0-9]{1,15}$ ]] || cur=0                     # "[not set]", or a huge number for "unknown"
+    _limit_items "$cur"
+    size=$(choose "Set memory limit" "$svc uses $(human_kb $(( ${cur:-0} / 1024 ))) now. Server RAM: $(human_kb "$(ram_kb)").
+Leave room above normal use - a limit that is
+too low makes the program restart again and again." "" "New limit, e.g. 512M or 2G:" "${ITEMS[@]}") || return
     size=${size^^}
     [[ $size =~ ^[0-9]+[MG]$ ]] || { ui_msg "Set memory limit" "Write the size like 512M or 2G."; return; }
     local bytes=${size%?}; [[ $size == *G ]] && bytes=$(( bytes * 1024 )); bytes=$(( bytes * 1024 * 1024 ))
@@ -156,7 +171,7 @@ It is set in the service's own file - see:  systemctl cat $svc"
 
 docker_limits() {
     command -v docker >/dev/null || { ui_msg "Docker" "Docker is not installed."; return; }
-    local items=() id name mem lim c size
+    local items=() id name mem lim c size ITEMS
     while IFS=$'\t' read -r id name mem; do
         lim=$(docker inspect -f '{{.HostConfig.Memory}}' "$id" 2>/dev/null)
         [[ $lim =~ ^[1-9][0-9]*$ ]] && lim=$(human_kb $(( lim / 1024 ))) || lim="-"
@@ -164,7 +179,8 @@ docker_limits() {
     done < <(docker stats --no-stream --format '{{.ID}}\t{{.Name}}\t{{.MemUsage}}' 2>/dev/null)
     (( ${#items[@]} )) || { ui_msg "Docker" "No running containers."; return; }
     c=$(ui_menu "Docker containers" "Memory used / limit. Choose one to set its limit." "${items[@]}") || return
-    size=$(ui_input "Docker limit" "New memory limit for $c, e.g. 512m or 2g:" "") || return
+    _limit_items 0
+    size=$(choose "Docker limit" "New memory limit for $c" "" "New memory limit for $c, e.g. 512m or 2g:" "${ITEMS[@]}") || return
     size=${size,,}
     [[ $size =~ ^[0-9]+[mg]$ ]] || { ui_msg "Docker" "Write the size like 512m or 2g."; return; }
     run docker update --memory "$size" --memory-swap "$size" "$c" || return

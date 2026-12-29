@@ -32,7 +32,7 @@ wb_status_text() {
 wb_account() {
     local o
     wb_load
-    o=$(ui_input "Allowed account" "The Tailscale log in name that may open the website:" "$WB_OWNER") || return
+    o=$(wb_ask_owner "Allowed account" "$WB_OWNER") || return
     wb_valid_owner "$o" || { ui_msg "Allowed account" "That is not a Tailscale log in name (name@example.com)."; return; }
     [[ $o == "$WB_OWNER" ]] && return
     WB_OWNER=$o; wb_save

@@ -61,9 +61,12 @@ _protected_path() {
 
 big_files() {
     local dir min items=() size f c
-    dir=$(ui_input "Biggest files" "Search in which folder? (/ = whole disk)" "/") || return
+    items=(/ "the whole disk")
+    for f in /var /var/log /var/lib/docker /home /srv /opt /root /tmp; do [[ -d $f ]] && items+=("$f" ""); done
+    dir=$(choose "Biggest files" "Search in which folder?" "" "Folder, e.g. /var/www (/ = whole disk):" "${items[@]}") || return
+    items=()
     [[ -d $dir ]] || { ui_msg "Biggest files" "Folder not found: $dir"; return; }
-    min=$(ui_input "Biggest files" "Only files bigger than (MB):" "100") || return
+    min=$(choose_num "Biggest files" "Only files bigger than (MB):" 100 MB 10 50 100 500 1000 5000) || return
     [[ $min =~ ^[0-9]+$ ]] || return
     ui_info "Biggest files" "Searching $dir for files over $min MB..."
     while read -r size f; do

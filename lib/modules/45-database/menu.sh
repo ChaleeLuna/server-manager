@@ -104,6 +104,14 @@ _db_delete_locked() {
     ui_msg "Delete" "Could not delete $d."; return 1
 }
 
+# _db_ask_user_db <new user>  - prints the database the user gets
+_db_ask_user_db() {
+    local u=$1 d items=()
+    db_db_exists "$u" || items+=("$u" "a new database with the user's name (recommended)")
+    for d in $(db_list_dbs); do items+=("$d" "exists - $u gets all rights on it"); done
+    choose "Create a user" "Which database does $u use?" "" "Its database (created if it does not exist):" "${items[@]}"
+}
+
 # --- DB users ----------------------------------------------------------------------
 db_users_menu() {
     local c u d p
@@ -116,7 +124,8 @@ db_users_menu() {
         case $c in
             create)
                 u=$(ui_input "Create a user" "User name (small letters, digits, _), e.g. shop:") || continue
-                d=$(ui_input "Create a user" "Its database (created if it does not exist):" "$u") || continue
+                db_valid_name "$u" || { ui_msg "Create a user" "Names use small letters, digits and _ (start with a letter), not postgres/template0/template1."; continue; }
+                d=$(_db_ask_user_db "$u") || continue
                 p=$(db_create_user "$u" "$d") && db_conn_text "$u" | ui_text "Connection info: $u" ;;
             info)   u=$(db_pick_user "Show connection info" "Which user?") && db_conn_text "$u" | ui_text "Connection info: $u" ;;
             passwd) u=$(db_pick_user "Change password" "Which user?") \
@@ -185,12 +194,12 @@ Every run sends one Telegram message (when Alerts has Telegram connected)." \
         off   "Off - no automatic backups") || return
     case $c in
         daily) db_schedule_set 03:00 && ui_msg "Backup schedule" "Backups run every day at 03:00." ;;
-        other) t=$(ui_input "Backup schedule" "Time as HH:MM (24 hours):" "03:00") || return
+        other) t=$(choose_time "Backup schedule" "Every day at (server time $(date '+%H:%M %Z') now)" "${DB_SCHEDULE/off/03:00}") || return
                db_schedule_set "$t" && ui_msg "Backup schedule" "Backups run every day at $t." \
                    || ui_msg "Backup schedule" "Use a time like 03:00." ;;
-        keep)  n=$(ui_input "Keep counts" "Backups to keep on this server (per database):" "$DB_KEEP_LOCAL") || return
+        keep)  n=$(choose_num "Keep counts" "Backups to keep on this server (per database):" "$DB_KEEP_LOCAL" backups 3 7 14 30 60 90) || return
                if [[ $n =~ ^[0-9]{1,3}$ ]] && (( n >= 1 )); then DB_KEEP_LOCAL=$n; else ui_msg "Keep counts" "Use a number from 1 to 999 - kept $DB_KEEP_LOCAL."; fi
-               n=$(ui_input "Keep counts" "Backups to keep on Google Drive (per database):" "$DB_KEEP_DRIVE") || return
+               n=$(choose_num "Keep counts" "Backups to keep on Google Drive (per database):" "$DB_KEEP_DRIVE" backups 7 14 30 60 90 180 365) || return
                if [[ $n =~ ^[0-9]{1,3}$ ]] && (( n >= 1 )); then DB_KEEP_DRIVE=$n; else ui_msg "Keep counts" "Use a number from 1 to 999 - kept $DB_KEEP_DRIVE."; fi
                db_save ;;
         off)   db_schedule_set off && ui_msg "Backup schedule" "Automatic backups are off." ;;
@@ -247,9 +256,31 @@ are not compatible). See Help: UPGRADE. Nothing changed."
     return 1
 }
 
+# db_newer_images  - images on Docker Hub of the same major version and kind that are newer
+# than DB_IMAGE, newest first; 1 when Docker Hub gave no list
+db_newer_images() {
+    local re='^postgres:([0-9]+)([.][0-9]+)?(-[a-z0-9]+)?$' major kind now tags v
+    [[ $DB_IMAGE =~ $re ]] || return 1
+    major=${BASH_REMATCH[1]} now=${BASH_REMATCH[2]#.} kind=${BASH_REMATCH[3]}
+    tags=$(curl -fsS -m 15 "https://hub.docker.com/v2/repositories/library/postgres/tags?page_size=100&name=$major." 2>/dev/null |
+        jq -r '.results[].name' 2>/dev/null) && [[ -n $tags ]] || return 1
+    grep -E "^$major[.][0-9]+$kind\$" <<<"$tags" | sort -rV | while read -r v; do
+        v=${v%"$kind"}; [[ -z $now ]] || (( 10#${v#*.} > 10#$now )) || continue
+        echo "postgres:$v$kind"
+    done
+}
+
 db_upgrade() {
-    local img
-    img=$(ui_input "Upgrade" "Now: $DB_IMAGE. New image (same major version), e.g. postgres:${DB_IMAGE#postgres:}:" "$DB_IMAGE") || return
+    local img list items=()
+    ui_info "Upgrade" "Looking for newer versions..."
+    if list=$(db_newer_images); then
+        if [[ -z $list ]]; then ui_msg "Upgrade" "$DB_IMAGE is the newest version of its kind. Nothing to do."; return; fi
+        while read -r img; do items+=("$img" ""); done <<<"$list"
+        items[1]="newest"
+    fi
+    img=$(choose "Upgrade" "Now: $DB_IMAGE. Newer images of the same major version:" "" \
+        "Now: $DB_IMAGE. New image (same major version), e.g. $DB_IMAGE:" "${items[@]}") || return
+    [[ -n $img ]] || return
     ui_yesno "Upgrade" "Back up first, then switch to $img? Apps lose the database for a moment." || return
     local rc; DB_QUIET=1 db_backup_run >/dev/null 2>&1; rc=$?    # quiet: no hidden boxes
     case $rc in

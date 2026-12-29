@@ -119,11 +119,14 @@ ask_path() { # title
 }
 
 perm_chown() {
-    local p u g r=()
+    local p u g r=() n gid items=()
     p=$(ask_path "chown - change owner") || return
     u=$(pick_user "New owner of $p") || return
-    g=$(ui_input "chown" "Owner group. Leave empty for '$u's primary group ($(id -gn "$u")).
-Example: www-data so the web server can read it.") || return
+    items=("$(id -gn "$u")" "primary group of $u (recommended)")
+    while IFS=: read -r n _ gid _; do
+        [[ $n != "${items[0]}" ]] && group_visible "$n" "$gid" && items+=("$n" "$(group_desc "$n" "$gid")")
+    done < <(getent group | sort)
+    g=$(choose "chown" "Owner group, e.g. www-data so the web server can read it." "" "Owner group (empty = primary group of $u):" "${items[@]}") || return
     [[ -z $g ]] && g=$(id -gn "$u")
     group_exists "$g" || { ui_msg "chown" "Group '$g' not found."; return; }
     [[ -d $p ]] && ui_yesno "chown" "Apply to everything inside $p as well (recursive)?" && r=(-R)
@@ -131,14 +134,22 @@ Example: www-data so the web server can read it.") || return
 }
 
 perm_chmod() {
-    local p m r=()
+    local p m r=() items=()
     p=$(ask_path "chmod - change mode") || return
-    m=$(ui_input "chmod" "Current: $(stat -c '%A (%a)' "$p")
+    if [[ -d $p ]]; then
+        items=(755 "owner all, others open and read" 750 "owner all, group opens and reads, others none"
+               770 "owner and group all, others none" 700 "owner only" 775 "owner and group all, others open and read")
+    else
+        items=(644 "owner writes, others read" 640 "owner writes, group reads, others none"
+               600 "owner only (private files, keys)" 664 "owner and group write, others read" 755 "a program everybody may run")
+    fi
+    m=$(choose "chmod" "Current: $(stat -c '%A (%a)' "$p")" "" "Current: $(stat -c '%A (%a)' "$p")
 
 Digits = owner / group / others.  r=4  w=2  x=1 (add them up)
   755 owner all, others read+run     750 owner all, group read+run, others none
   644 owner read+write, others read  600 owner only (private files, keys)
-Symbolic also works: g+w   o-rwx   u+x") || return
+Symbolic also works: g+w   o-rwx   u+x" "${items[@]}" \
+        g+w "let the group write" o-rwx "take everything from others" u+x "make it runnable for the owner") || return
     [[ $m =~ ^[0-7]{3,4}$ || $m =~ ^[ugoa]*[-+=][rwxXst]*(,[ugoa]*[-+=][rwxXst]*)*$ ]] \
         || { ui_msg "chmod" "Invalid mode '$m'."; return; }
     [[ -d $p ]] && ui_yesno "chmod" "Apply to everything inside $p as well (recursive)?

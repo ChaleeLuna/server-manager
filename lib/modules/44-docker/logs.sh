@@ -163,8 +163,8 @@ dk_logs_menu() {
             apply "Apply now - recreate this tool's containers") || return
         case $c in
             set)
-                size=$(ui_input "Log limits" "Size of one log file (k, m or g), e.g. 10m:" 10m) || continue
-                files=$(ui_input "Log limits" "How many log files to keep per container (1-20):" 3) || continue
+                size=$(choose_num "Log limits" "Size of one log file (k, m or g), e.g. 10m:" 10m "per file" 5m 10m 20m 50m 100m) || continue
+                files=$(choose_num "Log limits" "How many log files to keep per container (1-20):" 3 files 1 2 3 5 10) || continue
                 nc=$(dk_no_comeback | paste -sd' ' -)
                 drv=$(dk_log_driver); [[ $drv == json-file ]] && drv=""
                 ui_yesno "Log limits" "Docker restarts now; containers stop for a few seconds.${drv:+

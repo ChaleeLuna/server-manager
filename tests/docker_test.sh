@@ -483,7 +483,7 @@ test_switching_driver_drops_its_options() {
 }
 test_set_confirm_names_driver_change() {
     echo '{"log-driver":"journald"}' >"$DK_DAEMON_JSON"; dk_no_comeback() { :; }
-    ANSWERS=$'set\n\n\nno' dk_logs_menu
+    ANSWERS=$'set\n10m\n3\nno' dk_logs_menu
     assert_contains "$(cat "$T/ui.log")" "changes the log driver from journald to json-file" "warned"
 }
 test_unlimited_ignores_other_drivers() {

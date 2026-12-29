@@ -8,6 +8,7 @@
 #  deploy.sh     deploy, rollback, lock, Telegram      runner.sh   GitHub runner, sudo rule
 #  github.sh     GitHub API for Create app            create.sh    Create app
 #  apps.sh       add / edit / remove apps              status.sh   list, state of an app
+#  pick.sh       lists to choose from (repo, branch, service, port, domain)
 #  env.sh        variables in .env                     menu.sh     menus     help.sh help
 # =============================================================================
 source_module_files "$(dirname "${BASH_SOURCE[0]}")"

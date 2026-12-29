@@ -88,10 +88,14 @@ Turn the firewall ON?" || return
 }
 
 firewall_port() { # allow|deny
-    local action="$1" c port from=""
+    local action="$1" c port from="" more=() pr n scope prog mine
+    while read -r pr n scope prog; do
+        [[ $scope == public && $n/$pr != 80/tcp && $n/$pr != 443/tcp ]] && more+=("$n/$pr" "In use now - port $n/$pr, $prog")
+    done < <(listening_ports | head -n 30)
     c=$(UI_NOTAGS=1 ui_menu "Firewall: $action" "Which port?" \
         80/tcp   "Web (HTTP) - port 80/tcp" \
         443/tcp  "Secure web (HTTPS) - port 443/tcp" \
+        "${more[@]}" \
         custom   "Other port - type one or a range (3000/tcp, 8000:8100/tcp)") || return
     if [[ $c == custom ]]; then
         port=$(ui_input "Firewall: $action" "Port, optionally /tcp or /udp. Range: 8000:8100/tcp") || return
@@ -103,8 +107,11 @@ firewall_port() { # allow|deny
         ui_yesno "Warning" "Port ${port%%/*} is your SSH port. Closing it locks you out. Continue?" || return
     fi
     if [[ $action == allow ]]; then
-        from=$(ui_input "Firewall: allow $port" "Allow from everywhere, or only from one IP / network?
-Leave empty = everywhere. Example: 203.0.113.10 or 10.0.0.0/24") || return
+        mine=$(admin_ip); more=(everywhere "the whole internet")
+        valid_ip "$mine" && more+=("$mine" "only the address you are connected from")
+        from=$(choose "Firewall: allow $port" "Allow from everywhere, or only from one IP / network?" "" \
+            "IP or network, e.g. 203.0.113.10 or 10.0.0.0/24 (empty = everywhere):" "${more[@]}") || return
+        [[ $from == everywhere ]] && from=""
         [[ -n $from ]] && ! valid_ip "$from" && { ui_msg "Firewall" "Invalid IP '$from'."; return; }
     fi
     if [[ -n $from ]]; then
@@ -163,9 +170,10 @@ blocked_ips() {
 
 block_ip() {
     local ip mine
-    ip=$(ui_input "Block IP" "IP address or network to block. Examples:
+    # shellcheck disable=SC2046
+    ip=$(choose_ip "Block IP" "IP address or network to block. Examples:
   203.0.113.50        one address
-  203.0.113.0/24      a whole network") || return
+  203.0.113.0/24      a whole network" "$(admin_ip)" $(blocked_ips)) || return
     valid_ip "$ip" || { ui_msg "Block IP" "Invalid IP '$ip'."; return; }
     mine=$(admin_ip)
     if [[ -n $mine && ( $ip == "$mine" || $ip == "$mine/32" ) ]]; then

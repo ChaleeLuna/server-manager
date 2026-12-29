@@ -73,6 +73,9 @@ _dp_src_ports() {
     {
         jq -r --arg s "$s" '.services[$s] | (.ports // [])[], (.expose // [])[]
             | if type == "object" then .target else (tostring | split(":") | last | split("/")[0]) end' <<<"$DP_SRC"
+        # the address its own health check opens
+        jq -r --arg s "$s" '.services[$s].healthcheck.test // "" | if type == "array" then join(" ") else . end
+            | scan("(?:localhost|127[.]0[.]0[.]1|0[.]0[.]0[.]0):([0-9]+)")[0]' <<<"$DP_SRC"
         f=$(jq -r --arg s "$s" '.services[$s].build | select(type == "object" and .dockerfile_inline == null)
             | "\(.context // "")/\(.dockerfile // "Dockerfile")"' <<<"$DP_SRC")
         if [[ $f == "$dir"/* ]]; then

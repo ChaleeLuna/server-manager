@@ -102,6 +102,11 @@ A wrong clock breaks HTTPS, logins with 2FA and log timelines." \
 }
 
 # ---- language / locale ------------------------------------------------------------
+_locale_list() { # every UTF-8 locale the system knows
+    { awk '$2 == "UTF-8" {print $1}' /usr/share/i18n/SUPPORTED 2>/dev/null
+      locale -a 2>/dev/null | sed -nE 's/^([a-z]{2,3}_[A-Z]{2})\.utf-?8$/\1.UTF-8/ip'; } | grep '_' | sort -u
+}
+
 locale_menu() {
     local cur c
     cur=$(localectl status 2>/dev/null | awk -F= '/LANG=/ {print $2; exit}')
@@ -112,9 +117,11 @@ English is recommended on servers: error messages are easier to search." \
         en_US.UTF-8 "English - en_US.UTF-8 (recommended)" \
         C.UTF-8     "Minimal - C.UTF-8, always available" \
         th_TH.UTF-8 "Thai - th_TH.UTF-8, Thai date / number format" \
-        custom      "Other - type one (e.g. en_GB.UTF-8)") || return
+        custom      "Other - choose from the full list") || return
     if [[ $c == custom ]]; then
-        c=$(ui_input "Locale" "Locale name:" "en_GB.UTF-8") || return
+        local items=() l
+        while read -r l; do items+=("$l" ""); done < <(_locale_list)
+        c=$(choose "Locale" "Language_COUNTRY" "" "Locale name, e.g. en_GB.UTF-8:" "${items[@]}") || return
         [[ $c =~ ^[A-Za-z_]+(\.[A-Za-z0-9-]+)?(@[a-z]+)?$ ]] || { ui_msg "Locale" "Invalid name."; return; }
     fi
     local norm; norm=$(sed 's/UTF-8/utf8/' <<<"$c")

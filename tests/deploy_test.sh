@@ -1141,7 +1141,7 @@ _gh_lists() {
         [[ $* == *"config --no-interpolate"* ]] || return 0
         local d; d=$(sed -E 's/.*--project-directory ([^ ]+).*/\1/' <<<"$*"); echo "$d" >"$T/src"
         [[ -f $d/docker-compose.prod.yml ]] || return 1
-        printf '{"services":{"api":{"image":"x","expose":["8000"],"ports":["${P}:8001",{"target":80}]},"web":{"build":{"context":"%s/web","dockerfile":"Dockerfile"}}}}' "$d"; }
+        printf '{"services":{"api":{"image":"x","expose":["8000"],"ports":["${P}:8001",{"target":80}],"healthcheck":{"test":["CMD","wget","http://127.0.0.1:8002/"]}},"web":{"build":{"context":"%s/web","dockerfile":"Dockerfile"}}}}' "$d"; }
     dp_runner_install() { echo "runner $*" >>"$T/calls"; }
     ui_menu() { printf 'MENU %s\n' "$2" >>"$T/ui.log"; shift 2; printf '%s\n' "$@" "=" >>"$T/menu.log"; local a; a=$(_answer); [[ -n $a ]] || return 1; printf '%s' "$a"; }
 }
@@ -1161,7 +1161,7 @@ test_add_app_from_lists() {
 }
 test_add_app_ports_of_every_kind() {
     _gh_lists; ANSWERS=$'ghp_T\nme/My.Shop\n\ntrunk\ndocker-compose.prod.yml\napi\n8000\nnone\nno'
-    dp_add_app; assert_contains "$(paste -sd'|' "$T/menu.log")" "=|8001||80||8000||...|" "published, long form, expose"
+    dp_add_app; assert_contains "$(paste -sd'|' "$T/menu.log")" "=|8001||80||8000||8002||...|" "published, long form, expose, health check"
 }
 test_add_app_runner_token_refused() {
     _gh_lists; NO_ADMIN=1 ANSWERS=$'ghp_T\nme/My.Shop\n\ntrunk\ndocker-compose.prod.yml\nweb\n3000\nnone\nno\nPASTED'

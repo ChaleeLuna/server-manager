@@ -598,15 +598,15 @@ test_daily_report_sends_morning_report() {
 # --- Task 8: menus ----------------------------------------------------------------------
 test_restore_menu_sets_time() {
     alerts_load
-    ANSWERS=$'when\nTue 04:30\n<cancel>' alerts_restore_menu
+    ANSWERS=$'when\nTue\n04:30\n<cancel>' alerts_restore_menu
     alerts_load; assert_eq "Tue 04:30" "$RESTORE_TEST" "saved"
     assert_true "start remembered" test -s "$AL_STATE/restore_test_at"
     assert_false "not due right away" rt_due
 }
 test_restore_menu_rejects_bad_time() {
     alerts_load
-    ANSWERS=$'when\nSunday\n<cancel>' alerts_restore_menu
-    assert_contains "$(cat "$T/ui.log")" "Day HH:MM" "explains"
+    ANSWERS=$'when\nSun\n25:00\n' alerts_restore_menu
+    assert_contains "$(cat "$T/ui.log")" "Use HH:MM" "explains"
     alerts_load; assert_eq "Sun 05:00" "$RESTORE_TEST" "unchanged"
 }
 test_restore_menu_off() {

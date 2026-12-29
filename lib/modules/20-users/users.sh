@@ -267,8 +267,9 @@ Groups: $(id -nG "$u")" \
                     if ui_yesno "Home folder" "Move existing files from $cur to $v?"; then run usermod -d "$v" -m "$u"
                     else run usermod -d "$v" "$u"; fi ;;
             expire) user_expire "$u" ;;
-            age)    v=$(ui_input "Password max age" "The password of '$u' must be changed every N days.
-Enter N (for example 90), or -1 = never expires:" "90") || continue
+            age)    v=$(choose "Password max age" "The password of '$u' must be changed every ..." "" "Number of days, e.g. 90:" \
+                        never "never expires" 30 days 60 days 90 days 180 days 365 days) || continue
+                    [[ $v == never ]] && v=-1
                     [[ $v =~ ^-?[0-9]+$ ]] && run chage -M "$v" "$u" ;;
             force)  run chage -d 0 "$u" && ui_msg "Password" "'$u' must change the password at next login." ;;
         esac
@@ -319,9 +320,10 @@ Primary group '$primary' is always kept." "${items[@]}") || return
 }
 
 user_expire() { # user
-    local u="$1" v d
-    v=$(ui_input "Account expiry" "After this date '$u' cannot log in at all (good for temporary staff).
-Enter a date YYYY-MM-DD, or 'never':" "never") || return
+    local u="$1" v d items=(never "the account stays")
+    for d in 7 14 30 60 90 180 365; do items+=("$(date -d "+$d days" +%F)" "in $d days"); done
+    v=$(choose "Account expiry" "After this date '$u' cannot log in at all (good for temporary staff)." "" \
+        "Date as YYYY-MM-DD, or never:" "${items[@]}") || return
     if [[ $v == never || -z $v ]]; then run chage -E -1 "$u" && ui_msg "Expiry" "'$u' never expires."; return; fi
     d=$(date -d "$v" +%F 2>/dev/null) || { ui_msg "Expiry" "Invalid date '$v'."; return; }
     run chage -E "$d" "$u" && ui_msg "Expiry" "'$u' expires on $d."

@@ -48,12 +48,16 @@ _sb_list_text() {
 
 _sb_schedule_menu() {
     local t kl kd
-    t=$(ui_input "Schedule" "Daily backup time (HH:MM, 24 h), or off:" "${SB_SCHEDULE/off/03:30}") || return
-    [[ $t == off || $t =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { ui_msg "Schedule" "Use HH:MM, e.g. 03:30, or off."; return; }
-    kl=$(ui_input "Schedule" "How many backups to keep on this server (1-99):" "$SB_KEEP_LOCAL") || return
-    kd=$(ui_input "Schedule" "How many backups to keep on Google Drive (1-99):" "$SB_KEEP_DRIVE") || return
+    t=$(choose_time "Schedule" "Daily backup, now: $SB_SCHEDULE (server time $(date '+%H:%M %Z') now)" "${SB_SCHEDULE/off/03:30}" "No automatic backups") || return
+    if [[ $t == off ]]; then
+        if sb_schedule_set off; then ui_msg "Schedule" "Automatic server backups are off."
+        else ui_msg "Schedule" "Could not set the schedule."; fi
+        return
+    fi
+    kl=$(choose_num "Schedule" "How many backups to keep on this server (1-99):" "$SB_KEEP_LOCAL" backups 1 3 7 14 30) || return
+    kd=$(choose_num "Schedule" "How many backups to keep on Google Drive (1-99):" "$SB_KEEP_DRIVE" backups 7 14 30 60 90) || return
     [[ $kl =~ ^[0-9]{1,2}$ && $kl -ge 1 && $kd =~ ^[0-9]{1,2}$ && $kd -ge 1 ]] || { ui_msg "Schedule" "Keep counts are 1-99."; return; }
-    if [[ $t != off ]] && ! sb_key_have; then sb_key_first_time || return; fi
+    if ! sb_key_have; then sb_key_first_time || return; fi
     SB_KEEP_LOCAL=$kl SB_KEEP_DRIVE=$kd; sb_save
     if sb_schedule_set "$t"; then ui_msg "Schedule" "Server backup: $t, keep $kl here and $kd on Drive."
     else ui_msg "Schedule" "Could not set the schedule."; fi
@@ -93,6 +97,12 @@ sb_menu() {
 }
 
 # ---- restore ------------------------------------------------------------------------
+# _sb_files_here  - backup files in the tool's folder and where a copied file usually lands
+_sb_files_here() {
+    find "$SB_DIR" ${SB_LOOK:-/root /home /tmp /opt /srv} -maxdepth 3 -type f -name 'server-*.tar.gz.gpg' -printf '%T@ %p\n' 2>/dev/null |
+        sort -rn | cut -d' ' -f2- | awk '!seen[$0]++' | head -n 40
+}
+
 # _sb_pick_file <tmp>  - sets SB_PICKED to the backup file (downloaded into <tmp> when from
 # Drive). Runs in the caller's shell: rclone install and Drive connect print to the
 # screen, and that must not end up in the file name.
@@ -103,7 +113,9 @@ _sb_pick_file() {
         drive "From Google Drive - pick the old server and a backup" \
         file  "A file on this server - e.g. copied here with scp") || return 1
     if [[ $src == file ]]; then
-        f=$(ui_input "Restore" "Full path of the backup file (server-....tar.gz.gpg):") || return 1
+        while read -r f; do items+=("$f" "$(du -h "$f" 2>/dev/null | cut -f1)"); done < <(_sb_files_here)
+        f=$(choose "Restore" "Backup files found on this server, newest first" "" \
+            "Full path of the backup file (server-....tar.gz.gpg):" "${items[@]}") || return 1
         [[ -s $f ]] || { ui_msg "Restore" "File not found: $f"; return 1; }
         SB_PICKED=$f; return 0
     fi
