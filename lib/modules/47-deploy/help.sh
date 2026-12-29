@@ -31,8 +31,14 @@ A NEW PROJECT IN ONE GO
   Stopped half way? Create app with the same name goes on.
   Remove app never deletes the GitHub repo.
 
+ADDING A REPO THAT EXISTS
+  Apps > Add app asks for the same GitHub token and shows your
+  repos, branches, compose files, services and ports as lists.
+  The runner is then installed without another token. Leave the
+  token empty to type everything yourself.
+
 STARTING FROM THE TEMPLATE
-  The same by hand, without a token:
+  The same by hand:
   1. GitHub: New repository, Repository template:
      web-app-template or web-app-template-node. Name it with
      small letters, digits and - (e.g. shop): the name is also
@@ -57,7 +63,8 @@ WHAT TO PUT IN ANOTHER REPO
 
 GITHUB RUNNER
   Each app has its own runner (GitHub gives runners per repo).
-  Token: GitHub: the repo / Settings / Actions / Runners /
+  Add app gets its token by itself when you gave a GitHub
+  token. By hand: GitHub: the repo / Settings / Actions / Runners /
   New self-hosted runner, the value after --token (1 hour).
 
 CLOUDFLARE (public apps)

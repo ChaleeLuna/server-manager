@@ -526,7 +526,7 @@ test_cli_exports_base_dir() { assert_contains "$(cat /src/server-manager.sh)" 'e
 # --- Task 9: add / edit / remove apps ---------------------------------------------------
 test_add_app_private_writes_conf() {
     dp_ts_installed() { return 0; }; dp_runner_install() { echo "runner $*" >>"$T/calls"; }
-    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\nprivate\nno\nREGTOKEN'
+    ANSWERS=$'\nme/shop\nshop\nmain\ndocker-compose.prod.yml\nweb\n3000\nprivate\nno\nREGTOKEN'
     dp_add_app; dp_app_load shop
     assert_eq private "$APP_MODE" "mode"; assert_eq 18000 "$APP_LOCAL_PORT" "local"; assert_eq 8443 "$APP_TS_PORT" "ts"
     assert_eq main "$APP_BRANCH" "default branch"; assert_eq docker-compose.prod.yml "$APP_COMPOSE" "default compose"
@@ -535,28 +535,28 @@ test_add_app_private_writes_conf() {
 }
 test_add_app_refuses_bad_then_takes_good_name() {
     dp_runner_install() { :; }
-    ANSWERS=$'Bad Name\nshop\nme/shop\n\n\nweb\n3000\nnone\nno\n'
+    ANSWERS=$'\nme/shop\nBad Name\nshop\nmain\ndocker-compose.prod.yml\nweb\n3000\nnone\nno\n'
     dp_add_app; assert_true saved test -f "$DP_APPS_DIR/shop/app.conf"
     assert_contains "$(cat "$T/ui.log")" "small letters" "told why"
     assert_contains "$(cat "$T/ui.log")" "install the runner later" "runner skipped"
 }
 test_add_app_refuses_existing_name() {
     _mkapp shop none "" 1
-    ANSWERS=$'shop\n<cancel>'
+    ANSWERS=$'\nme/shop\nshop\n<cancel>'
     dp_add_app; assert_contains "$(cat "$T/ui.log")" "already exists" "msg"
 }
 test_add_app_cancel_saves_nothing() {
-    ANSWERS=$'shop\nme/shop\n<cancel>'
+    ANSWERS=$'\nme/shop\nshop\n<cancel>'
     dp_add_app; assert_false nothing test -e "$DP_APPS_DIR/shop"
 }
 test_add_app_private_needs_tailscale() {
     dp_ts_installed() { return 1; }
-    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\nprivate'
+    ANSWERS=$'\nme/shop\nshop\nmain\ndocker-compose.prod.yml\nweb\n3000\nprivate'
     dp_add_app; assert_false notsaved test -e "$DP_APPS_DIR/shop/app.conf"; assert_contains "$(cat "$T/ui.log")" "Tailscale is not installed" "msg"
 }
 test_add_app_with_db_writes_url() {
     dp_runner_install() { :; }; db_need_running() { return 0; }; db_create_user() { echo "$*" >"$T/dbargs"; printf 'PW12345678'; }
-    ANSWERS=$'shop-web\nme/shop\n\n\nweb\n3000\nnone\nyes\n'
+    ANSWERS=$'\nme/shop\nshop-web\n\n\nweb\n3000\nnone\nyes\n'
     dp_add_app
     assert_eq "shop_web shop_web" "$(cat "$T/dbargs")" "db user + db"
     assert_contains "$(cat "$DP_APPS_DIR/shop-web/.env")" "DATABASE_URL=postgresql://shop_web:PW12345678@server-manager-postgres:5432/shop_web" "url"
@@ -565,17 +565,17 @@ test_add_app_with_db_writes_url() {
 }
 test_add_app_public_refuses_used_host() {
     _cf_ready_stub; dp_cf_zone_for() { echo z1; }; dp_runner_install() { :; }; _mkapp other public shop.example.com 80
-    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\npublic\nshop.example.com\n'
+    ANSWERS=$'\nme/shop\nshop\nmain\ndocker-compose.prod.yml\nweb\n3000\npublic\nshop.example.com\n'
     dp_add_app; assert_false notsaved test -f "$DP_APPS_DIR/shop/app.conf"; assert_contains "$(cat "$T/ui.log")" "already used by other" "msg"
 }
 test_add_app_public_host_outside_zones() {
     _cf_ready_stub; dp_cf_zone_for() { return 1; }
-    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\npublic\nshop.other.org\n'
+    ANSWERS=$'\nme/shop\nshop\nmain\ndocker-compose.prod.yml\nweb\n3000\npublic\nshop.other.org\n'
     dp_add_app; assert_false notsaved test -f "$DP_APPS_DIR/shop/app.conf"; assert_contains "$(cat "$T/ui.log")" "not in a domain" "msg"
 }
 test_add_app_public_without_cf_notes_quick_link() {
     dp_runner_install() { :; }
-    ANSWERS=$'shop\nme/shop\n\n\nweb\n3000\npublic\nno\n'
+    ANSWERS=$'\nme/shop\nshop\nmain\ndocker-compose.prod.yml\nweb\n3000\npublic\nno\n'
     dp_add_app; dp_app_load shop
     assert_eq public "$APP_MODE" "mode"; assert_eq "" "$APP_HOST" "no host yet"
     assert_contains "$(cat "$T/ui.log")" "Quick test link" "note"
@@ -590,7 +590,7 @@ test_edit_mode_moves_online() {
 }
 test_edit_branch_asks_deploy() {
     _mkapp shop none "" 3000; dp_deploy() { echo "deploy $1" >>"$T/calls"; }
-    ANSWERS=$'branch\nrelease\nyes'
+    ANSWERS=$'branch\n\nrelease\nyes'
     dp_edit_app shop
     dp_app_load shop; assert_eq release "$APP_BRANCH" "saved"; assert_eq "deploy shop" "$(cat "$T/calls")" "deployed"
 }
@@ -843,7 +843,7 @@ test_add_app_old_compose() {
 # --- Add app > From template ------------------------------------------------------------
 test_add_from_template_fills_settings() {
     dp_runner_install() { echo "runner $*" >>"$T/calls"; }
-    ANSWERS=$'me/shop\nnone\nno\nREGTOKEN'
+    ANSWERS=$'\nme/shop\nnone\nno\nREGTOKEN'
     dp_add_from_template; assert_true loads dp_app_load shop
     assert_eq "me/shop main docker-compose.prod.yml" "$APP_REPO $APP_BRANCH $APP_COMPOSE" "repo"
     assert_eq "frontend 8080 /api/health" "$APP_SERVICE $APP_PORT $APP_HEALTH_PATH" "service"
@@ -853,25 +853,25 @@ test_add_from_template_fills_settings() {
     assert_contains "$(cat "$T/tg.log")" "App added: shop" "tg"
 }
 test_add_from_template_refuses_bad_repo_name() {
-    ANSWERS=$'me/My.Shop\n<cancel>'
+    ANSWERS=$'\nme/My.Shop\n<cancel>'
     dp_add_from_template; assert_eq 1 $? "stops"
     assert_contains "$(cat "$T/ui.log")" "small letters" "told why"
     assert_eq "" "$(dp_list_apps)" "nothing saved"
 }
 test_add_from_template_refuses_existing_name() {
     _mkapp shop none "" 1
-    ANSWERS=$'you/shop\n<cancel>'
+    ANSWERS=$'\nyou/shop\n<cancel>'
     dp_add_from_template; assert_contains "$(cat "$T/ui.log")" "already exists" "msg"
     dp_app_load shop; assert_eq me/shop "$APP_REPO" "old app untouched"
 }
 test_add_from_template_tool_folder_hint() {
     dp_runner_install() { :; }
-    SM_BASE_DIR=/srv/tools/sm ANSWERS=$'me/shop\nnone\nno\nTOK'
+    SM_BASE_DIR=/srv/tools/sm ANSWERS=$'\nme/shop\nnone\nno\nTOK'
     dp_add_from_template; assert_contains "$(cat "$T/ui.log")" "SERVER_MANAGER_DIR = /srv/tools/sm" "hint"
 }
 test_add_from_template_no_hint_in_default_folder() {
     dp_runner_install() { :; }
-    SM_BASE_DIR=/opt/server-manager ANSWERS=$'me/shop\nnone\nno\nTOK'
+    SM_BASE_DIR=/opt/server-manager ANSWERS=$'\nme/shop\nnone\nno\nTOK'
     dp_add_from_template; assert_true saved dp_app_load shop
     assert_not_contains "$(cat "$T/ui.log")" "SERVER_MANAGER_DIR" "no hint"
 }
@@ -1118,5 +1118,109 @@ test_list_apps_problems() {
     DS=stopped; assert_contains "$(dp_status_text shop)" "Docker is not running" "docker stopped"
 }
 test_list_apps_empty() { dp_list_menu; assert_contains "$(cat "$T/ui.log")" "no app yet" "says so"; }
+
+# --- lists instead of typing ---------------------------------------------------------------
+# a GitHub with two repos; the real docker is not there, so _docker_reply gives the parsed file
+_gh_lists() {
+    _gh_stub
+    _gh_override() {
+        case "$1 $2" in
+            "POST /graphql") printf '%s\n200' '{"data":{"viewer":{"repositories":{"pageInfo":{"hasNextPage":false,"endCursor":"x"},"nodes":[
+                {"nameWithOwner":"me/My.Shop","isPrivate":true,"isArchived":false,"pushedAt":"2026-12-28T01:02:03Z","templateRepository":null},
+                {"nameWithOwner":"me/shop","isPrivate":true,"isArchived":false,"pushedAt":"2026-12-20T01:02:03Z","templateRepository":{"nameWithOwner":"ChaleeLuna/web-app-template"}},
+                {"nameWithOwner":"me/old","isPrivate":true,"isArchived":true,"pushedAt":null,"templateRepository":null}, null]}}}}' ;;
+            "GET /repos/me/My.Shop") printf '{"default_branch":"trunk"}\n200' ;;
+            "GET /repos/me/My.Shop/branches?per_page=100") printf '[{"name":"dev"},{"name":"trunk"},{"name":"a;b"}]\n200' ;;
+            "GET /repos/me/My.Shop/git/trees/trunk?recursive=1") printf '%s\n200' '{"tree":[{"type":"blob","path":"x/compose.yaml"},{"type":"blob","path":"docker-compose.yml"},{"type":"blob","path":"docker-compose.prod.yml"},{"type":"blob","path":"README.md"}]}' ;;
+            "GET /repos/me/My.Shop/contents/docker-compose.prod.yml?ref=trunk") printf '{"content":"%s"}\n200' "$(printf 'services: {}' | base64)" ;;
+            "GET /repos/me/My.Shop/contents/web/Dockerfile?ref=trunk") printf '{"content":"%s"}\n200' "$(printf 'FROM x\nEXPOSE 3000/tcp 9229\n' | base64)" ;;
+            "POST /repos/me/My.Shop/actions/runners/registration-token") [[ -z ${NO_ADMIN:-} ]] && printf '{"token":"REGTOKEN"}\n201' || printf '{"message":"no"}\n403' ;;
+            *) return 1 ;;
+        esac; }
+    _docker_reply() {
+        [[ $* == *"config --no-interpolate"* ]] || return 0
+        local d; d=$(sed -E 's/.*--project-directory ([^ ]+).*/\1/' <<<"$*"); echo "$d" >"$T/src"
+        [[ -f $d/docker-compose.prod.yml ]] || return 1
+        printf '{"services":{"api":{"image":"x","expose":["8000"],"ports":["${P}:8001",{"target":80}]},"web":{"build":{"context":"%s/web","dockerfile":"Dockerfile"}}}}' "$d"; }
+    dp_runner_install() { echo "runner $*" >>"$T/calls"; }
+    ui_menu() { printf 'MENU %s\n' "$2" >>"$T/ui.log"; shift 2; printf '%s\n' "$@" "=" >>"$T/menu.log"; local a; a=$(_answer); [[ -n $a ]] || return 1; printf '%s' "$a"; }
+}
+test_add_app_from_lists() {
+    _gh_lists; ANSWERS=$'ghp_SECRETTOKEN\nme/My.Shop\n\ntrunk\ndocker-compose.prod.yml\nweb\n3000\nnone\nno'
+    dp_add_app; assert_eq 0 $? "ok"; assert_true saved dp_app_load my-shop
+    assert_eq "me/My.Shop trunk docker-compose.prod.yml web 3000" "$APP_REPO $APP_BRANCH $APP_COMPOSE $APP_SERVICE $APP_PORT" "settings"
+    local m; m=$(paste -sd'|' "$T/menu.log")
+    assert_contains "$m" "me/My.Shop|private, last push 2026-12-28|me/shop|private, last push 2026-12-20|...|" "repos, no archived one"
+    assert_contains "$m" "=|trunk|default branch|dev||...|" "branches, default first, a bad name left out"
+    assert_contains "$m" "=|docker-compose.prod.yml||docker-compose.yml||x/compose.yaml||...|" "compose files"
+    assert_contains "$m" "=|api|image x|web|built from the repo|...|" "services"
+    assert_contains "$m" "=|3000||9229||...|" "ports from the Dockerfile"
+    assert_eq "runner my-shop REGTOKEN" "$(cat "$T/calls")" "runner token fetched"
+    assert_eq "" "$(grep -rl SECRETTOKEN "$T" | grep -v '/answers$')" "token in no file, log or command line"
+    assert_false "nothing left behind" test -e "$(cat "$T/src")"
+}
+test_add_app_ports_of_every_kind() {
+    _gh_lists; ANSWERS=$'ghp_T\nme/My.Shop\n\ntrunk\ndocker-compose.prod.yml\napi\n8000\nnone\nno'
+    dp_add_app; assert_contains "$(paste -sd'|' "$T/menu.log")" "=|8001||80||8000||...|" "published, long form, expose"
+}
+test_add_app_runner_token_refused() {
+    _gh_lists; NO_ADMIN=1 ANSWERS=$'ghp_T\nme/My.Shop\n\ntrunk\ndocker-compose.prod.yml\nweb\n3000\nnone\nno\nPASTED'
+    dp_add_app; assert_eq "runner my-shop PASTED" "$(cat "$T/calls")" "asked as before"
+}
+test_add_app_bad_token_is_asked_again() {
+    _gh_lists; _gh_override() { printf '{"message":"Bad credentials"}\n401'; }
+    ANSWERS=$'ghp_BAD\n\nme/shop\nshop\nmain\ndocker-compose.prod.yml\nweb\n3000\nnone\nno\n'
+    ui_menu() { return 1; }; dp_add_app
+    assert_contains "$(cat "$T/ui.log")" "does not accept the token" "says why"
+    assert_eq 2 "$(grep -c 'GitHub token, to choose' "$T/ui.log")" "asked twice"
+    assert_contains "$(cat "$T/ui.log")" "Port web listens on" "then typed"
+}
+test_add_app_lists_fail_then_typed() {      # the repo list works, nothing else does
+    _gh_lists; eval "_all() $(declare -f _gh_override | tail -n +2)"
+    _gh_override() { [[ $2 == /graphql ]] && { _all "$@"; return; }; printf '{"message":"Nope"}\n403'; }
+    unset -f ui_menu; ui_menu() { [[ $1 == Mode ]] && echo none || echo me/shop; }
+    ANSWERS=$'ghp_T\nshop\n\n\nweb\n3000\nno\n'; dp_add_app; assert_true saved dp_app_load shop
+    assert_eq "main docker-compose.prod.yml web 3000" "$APP_BRANCH $APP_COMPOSE $APP_SERVICE $APP_PORT" "typed"
+    assert_contains "$(cat "$T/ui.log")" "could not be listed, so type it: GitHub said 403: Nope" "says why"
+}
+test_repo_list_error_in_a_200() {
+    _gh_lists; _gh_override() { printf '{"data":null,"errors":[{"message":"Resource not accessible"}]}\n200'; }
+    DP_GH_TOKEN=x; dp_gh_repos; assert_eq 1 $? "fails"; assert_contains "$DP_GH_ERROR" "Resource not accessible" "reason"
+}
+test_repo_list_pages() {
+    _gh_lists; _gh_override() { local n; n=$(grep -c graphql "$T/gh.log")
+        printf '{"data":{"viewer":{"repositories":{"pageInfo":{"hasNextPage":%s,"endCursor":"C%s"},"nodes":[{"nameWithOwner":"me/r%s"}]}}}}\n200' "$( ((n<3)) && echo true || echo false)" "$n" "$n"; }
+    DP_GH_TOKEN=x; dp_gh_repos; assert_eq "me/r1 me/r2 me/r3" "$(cut -f1 <<<"$DP_GH_REPOS" | xargs)" "all pages"
+    assert_contains "$(_gh_log)" '"c":"C2"' "goes on where it was"
+}
+test_add_from_template_lists_only_template_repos() {
+    _gh_lists; ANSWERS=$'ghp_T\nme/shop\nnone\nno'
+    dp_add_from_template; assert_true saved dp_app_load shop
+    assert_eq "me/shop" "$(head -n1 "$T/menu.log")" "only that one"; assert_eq "..." "$(sed -n 3p "$T/menu.log")" "then typing"
+    assert_eq "runner shop REGTOKEN" "$(cat "$T/calls")" "runner"
+}
+test_edit_service_from_the_running_release() {
+    _gh_lists; _mkapp shop none "" 1; dp_online() { :; }
+    mkdir -p "$DP_SRV/shop/releases/r1/web"; dp_app_load shop; dp_set_current "$DP_SRV/shop/releases/r1"
+    : >"$DP_SRV/shop/releases/r1/docker-compose.prod.yml"; echo "expose 5000" >"$DP_SRV/shop/releases/r1/web/Dockerfile"
+    ANSWERS=$'service\nweb\n5000\nno'; dp_edit_app shop; dp_app_load shop
+    assert_eq "web 5000" "$APP_SERVICE $APP_PORT" "saved"; assert_contains "$(paste -sd'|' "$T/menu.log")" "|5000|" "port listed"
+    assert_false "no GitHub call" test -e "$T/gh.log"
+}
+test_edit_branch_from_the_list() {
+    _gh_lists; _mkapp shop none "" 1; sed -i 's#^APP_REPO=.*#APP_REPO=me/My.Shop#' "$DP_APPS_DIR/shop/app.conf"
+    ANSWERS=$'branch\nghp_T\ndev\nno'; dp_edit_app shop; dp_app_load shop; assert_eq dev "$APP_BRANCH" "saved"
+    assert_contains "$(paste -sd'|' "$T/menu.log")" "|trunk|default branch|dev|" "listed"
+}
+test_host_domain_is_chosen() {
+    _cf_ready_stub; dp_cf_zone_for() { echo z1; }; APP_NAME=shop APP_HOST=""
+    dp_cf_zones() { DP_CF_ZONES=$'z1 example.com\nz2 other.org'; }
+    ANSWERS=$'other.org\nweb'; assert_eq web.other.org "$(_dp_ask_host)" "domain + name"
+    dp_cf_zones() { DP_CF_ZONES="z1 example.com"; }
+    rm "$T/answers"; ANSWERS=""; assert_eq shop.example.com "$(_dp_ask_host)" "one domain: not asked, the app's name offered"
+    rm "$T/answers"; ANSWERS=@; assert_eq example.com "$(_dp_ask_host)" "the domain itself"
+    rm "$T/answers"; ANSWERS=a.example.com; assert_eq a.example.com "$(_dp_ask_host)" "a full name works"
+    rm "$T/answers"; APP_HOST=old.example.com ANSWERS=""; assert_eq old.example.com "$(_dp_ask_host)" "the name it has now is offered"
+}
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

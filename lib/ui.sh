@@ -97,6 +97,7 @@ _notags() { [[ ${UI_NOTAGS:-} == 1 ]] || return 1; case $UI in dialog) echo --no
 _tty_in() { if { : </dev/tty; } 2>/dev/null; then echo /dev/tty; else echo /dev/stdin; fi; }
 
 # ui_menu title text tag item [tag item ...]   -> chosen tag
+# UI_DEFAULT=<tag> before it puts the cursor on that item (not in plain mode)
 ui_menu() {
     local title="$1" text="$2"; shift 2
     term_size
@@ -129,7 +130,7 @@ ui_menu() {
     lh=$(( H - 7 - tl )); (( lh < 3 )) && lh=3
     (( n > lh )) && n=$lh
     h=$(( n + tl + 7 )); (( h > H )) && h=$H
-    _box --title "$title" ${nt:+"$nt"} --menu "$text" "$h" "$W" "$n" "${items[@]}"
+    _box --title "$title" ${nt:+"$nt"} ${UI_DEFAULT:+--default-item "$UI_DEFAULT"} --menu "$text" "$h" "$W" "$n" "${items[@]}"
 }
 
 # ui_checklist title text tag item ON|OFF ...   -> selected tags, one per line

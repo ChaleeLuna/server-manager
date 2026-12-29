@@ -246,4 +246,57 @@ test_notags_backup() {
     assert_notags /src/lib/modules/48-backup/menu.sh "Server backup" "Restore from" "Restore: parts"
 }
 
+# --- lists instead of typing ---------------------------------------------------------------
+_pick_env() {
+    source /src/lib/shared/pick.sh
+    ui_menu()  { shift 2; printf '%s\n' "$@" >"$T/menu"; echo "${UI_DEFAULT:-}" >"$T/default"; _next; }
+    ui_input() { echo "INPUT $2 [$3]" >>"$T/ui.log"; _next; }
+    ui_msg()   { echo "MSG $2" >>"$T/ui.log"; }
+    _next() { local a; a=$(head -n1 "$T/answers"); sed -i 1d "$T/answers"; [[ -n $a ]] || return 1; printf '%s' "$a"; }
+}
+test_choose_from_list() {
+    _pick_env; echo b >"$T/answers"
+    assert_eq b "$(choose T text b typed a A b B)" "chosen"
+    assert_eq $'a\nA\nb\nB\n...\nType it myself' "$(cat "$T/menu")" "items, typing last"
+    assert_eq b "$(cat "$T/default")" "cursor on the current one"
+}
+test_choose_adds_the_current_value() {
+    _pick_env; echo x >"$T/answers"; choose T text x typed a A >/dev/null
+    assert_eq x "$(head -n1 "$T/menu")" "current value is offered"
+}
+test_choose_type_and_back() {
+    _pick_env; printf '...\n\n...\nmine\n' >"$T/answers"
+    assert_eq mine "$(choose T text "" "Write it:" a A)" "cancel in the box goes back to the list"
+    assert_contains "$(cat "$T/ui.log")" "INPUT Write it: []" "asked"
+    printf '\n' >"$T/answers"; choose T text "" typed a A >/dev/null; assert_eq 1 $? "cancel in the list"
+}
+test_choose_without_a_list_is_a_text_box() {
+    _pick_env; echo v >"$T/answers"
+    assert_eq v "$(choose T text def "Write it:")" "typed"; assert_false "no menu" test -e "$T/menu"
+    assert_contains "$(cat "$T/ui.log")" "INPUT Write it: [def]" "with the default"
+}
+test_choose_time() {
+    _pick_env; printf '...\n25:00\n...\n04:15\n' >"$T/answers"
+    assert_eq 04:15 "$(choose_time T text 03:30)" "typed time, a bad one is asked again"
+    assert_contains "$(cat "$T/ui.log")" "MSG Use HH:MM" "told why"; assert_not_contains "$(cat "$T/menu")" off "no off"
+    echo off >"$T/answers"; assert_eq off "$(choose_time T text 03:00 "No report")" "off"
+    assert_eq 03:30 "$(echo 03:30 >"$T/answers"; choose_time T text 03:30)" "half past stays"
+}
+test_choose_ip() {
+    _pick_env; ssh_fail_ips() { printf '9 203.0.113.5\n3 198.51.100.7\n'; }; echo 198.51.100.7 >"$T/answers"
+    assert_eq 198.51.100.7 "$(choose_ip T text 203.0.113.5)" "chosen"
+    assert_not_contains "$(cat "$T/menu")" 203.0.113.5 "own address left out"
+}
+test_ssh_fail_ips_uses_the_real_address() {
+    source /src/lib/modules/10-monitor/dashboard.sh; has_journal() { return 0; }
+    journalctl() { printf '%s\n' 'Invalid user from 8.8.8.8 from 203.0.113.5 port 1' 'Failed password for root from 203.0.113.5 port 2 ssh2' 'Failed password for x from 198.51.100.7 port 3 ssh2' 'Accepted key for me from 1.1.1.1 port 3'; }
+    assert_eq $'2 203.0.113.5\n1 198.51.100.7' "$(ssh_fail_ips)" "most first"; assert_eq "3 2" "$(ssh_fail_stats)" "stats"
+}
+test_menu_cursor() {
+    UI=whiptail; whiptail() { _record "$@"; }
+    UI_DEFAULT=b ui_menu "T" "text" a A b B >/dev/null 2>&1
+    assert_contains "$(paste -sd' ' "$T/args")" "--default-item b --menu" "cursor"
+    ui_menu "T" "text" a A >/dev/null 2>&1; assert_not_contains "$(cat "$T/args")" "--default-item" "not by default"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

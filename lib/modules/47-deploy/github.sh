@@ -97,3 +97,52 @@ dp_gh_start_deploy() {
     [[ -n $DP_GH_RUN && $DP_GH_RUN != completed* ]] && return 0
     dp_gh_api POST "/repos/$1/actions/workflows/deploy.yml/dispatches" '{"ref":"main"}'
 }
+
+# ---- lists to choose from (Add app, Edit app) ------------------------------------------
+_dp_uri() { jq -rn --arg v "$1" '$v | split("/") | map(@uri) | join("/")'; }
+
+# dp_gh_repos  - DP_GH_REPOS = "<owner/name> TAB <private|public> TAB <last push> TAB <template>"
+# per repo the token sees, newest push first (at most 500, no archived ones)
+dp_gh_repos() {
+    local after="" i q
+    DP_GH_REPOS=""
+    q='query($c:String){viewer{repositories(first:100,after:$c,affiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],ownerAffiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],orderBy:{field:PUSHED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{nameWithOwner isPrivate isArchived pushedAt templateRepository{nameWithOwner}}}}}'
+    for (( i = 0; i < 5; i++ )); do
+        dp_gh_api POST /graphql "$(jq -nc --arg q "$q" --arg c "$after" \
+            '{query: $q, variables: {c: (if $c == "" then null else $c end)}}')" || return 1
+        if [[ $(_dp_gh_get '.data.viewer.repositories.nodes | type') != array ]]; then
+            DP_GH_ERROR="GitHub gave no list of repos: $(_dp_gh_get '.errors[0].message // "no reason given"')"; return 1
+        fi
+        DP_GH_REPOS+=$(_dp_gh_get '.data.viewer.repositories.nodes[] | select(. != null and (.isArchived | not))
+            | [.nameWithOwner, (if .isPrivate then "private" else "public" end), (.pushedAt // "")[:10],
+               (.templateRepository.nameWithOwner // "")] | @tsv')$'\n'
+        [[ $(_dp_gh_get .data.viewer.repositories.pageInfo.hasNextPage) == true ]] || break
+        after=$(_dp_gh_get .data.viewer.repositories.pageInfo.endCursor)
+    done
+    return 0
+}
+
+# dp_gh_branches <owner/name>  - DP_GH_BRANCHES = one per line, the default branch first
+dp_gh_branches() {
+    local def
+    DP_GH_BRANCHES=""
+    dp_gh_api GET "/repos/$1" || return 1
+    def=$(_dp_gh_get '.default_branch // empty')
+    dp_gh_api GET "/repos/$1/branches?per_page=100" || return 1
+    DP_GH_BRANCHES=$( { [[ -z $def ]] || echo "$def"; _dp_gh_get '.[].name' | grep -vxF -- "$def"; } )
+}
+
+# dp_gh_compose_files <owner/name> <branch>  - DP_GH_FILES = the compose files, the tool's
+# default name first, then the ones nearest to the top folder
+dp_gh_compose_files() {
+    DP_GH_FILES=""
+    dp_gh_api GET "/repos/$1/git/trees/$(jq -rn --arg v "$2" '$v | @uri')?recursive=1" || return 1
+    DP_GH_FILES=$(_dp_gh_get '[.tree[] | select(.type == "blob") | .path | select(test("(^|/)(docker-)?compose[^/]*[.]ya?ml$"))]
+        | sort_by(. != "docker-compose.prod.yml", (split("/") | length), .)[]')
+}
+
+# dp_gh_file <owner/name> <branch> <path> <folder>  - saves the file at the same path in <folder>
+dp_gh_file() {
+    dp_gh_api GET "/repos/$1/contents/$(_dp_uri "$3")?ref=$(jq -rn --arg v "$2" '$v | @uri')" || return 1
+    mkdir -p "$(dirname "$4/$3")" && _dp_gh_get '.content // empty' | base64 -d >"$4/$3" 2>/dev/null
+}

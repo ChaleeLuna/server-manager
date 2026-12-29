@@ -6,8 +6,8 @@
 # =============================================================================
 
 # ---- facts (slow ones are cached) -----------------------------------------------------
-# "<failed attempts> <distinct IPs>" for SSH in the last 24 h
-ssh_fail_stats() {
+# the address of every failed SSH login in the last 24 h, one line per try
+_ssh_fail_from() {
     {
         if has_journal; then journalctl -q --no-pager -S -24h -t sshd -t sshd-session 2>/dev/null
         else
@@ -15,9 +15,13 @@ ssh_fail_stats() {
             local f; f=$(first_file /var/log/auth.log /var/log/secure) || return
             grep -E "^($(date '+%b %e')|$(date -d yesterday '+%b %e')) " "$f" 2>/dev/null
         fi
-    } | grep -E 'Failed password|Invalid user|authentication failure' \
-      | grep -oE 'from [0-9a-fA-F.:]+' | awk '{n++; ip[$2] = 1} END {c = 0; for (i in ip) c++; print n + 0, c}'
+    } | grep -E 'Failed password|Invalid user|authentication failure' |
+        sed -nE 's/.*from ([0-9a-fA-F.:]+).*/\1/p'      # the last "from": a user name can hold one too
 }
+# "<failed attempts> <distinct IPs>" for SSH in the last 24 h
+ssh_fail_stats() { _ssh_fail_from | awk '{n++; ip[$1] = 1} END {c = 0; for (i in ip) c++; print n + 0, c}'; }
+# "<failed attempts> <IP>" per address, most first
+ssh_fail_ips() { _ssh_fail_from | sort | uniq -c | sort -rn | awk '{print $1, $2}'; }
 
 # "<pending> <security>" updates
 updates_stats() { echo "$(pending_updates) $(security_updates_count)"; }

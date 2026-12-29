@@ -34,15 +34,6 @@ _dp_host_free() {
         fi
     done
 }
-_dp_ask_host() {
-    local a
-    while :; do
-        a=$(ui_input "Hostname" "Public address of $APP_NAME, e.g. $APP_NAME.yourdomain.com
-(the domain must be in your Cloudflare account)" "${APP_HOST:-}") || return 1
-        [[ -n $a ]] || return 1
-        _dp_host_free "$a" && { printf '%s' "$a"; return 0; }
-    done
-}
 
 # _dp_ask_mode  - sets APP_MODE (+ APP_HOST / APP_TS_PORT); 1 = cancelled
 _dp_ask_mode() {
@@ -93,8 +84,13 @@ _dp_show_workflow() {
 }
 
 _dp_runner_setup() {
-    local tok
-    tok=$(ui_password "GitHub runner" "Registration token for $APP_REPO:
+    local tok=""
+    if [[ -n ${DP_GH_TOKEN:-} ]]; then                       # Add app has the GitHub token already
+        if dp_gh_runner_token "$APP_REPO"; then tok=$DP_GH_REG
+        else ui_msg "GitHub runner" "GitHub gave no runner token: $DP_GH_ERROR
+You can paste one in the next box."; fi
+    fi
+    [[ -n $tok ]] || tok=$(ui_password "GitHub runner" "Registration token for $APP_REPO:
 GitHub: the repo / Settings / Actions / Runners / New self-hosted runner,
 copy the token after --token (valid 1 hour). Leave empty to do it later.") || tok=""
     if [[ -z $tok ]]; then
@@ -113,16 +109,47 @@ _dp_docker_ok() {
     dp_compose_version_ok || { ui_msg "Add app" "$DP_REASON: Updates"; return 1; }
 }
 
-dp_add_app() {
+# the GitHub token lives in these functions' local variable and ends with them
+dp_add_app()           { local DP_GH_TOKEN="" DP_GH_REG=""; _dp_add_app; }
+dp_add_from_template() { local DP_GH_TOKEN="" DP_GH_REG=""; _dp_add_from_template; }
+
+_dp_add_app() {
+    local t="Add app" tmp def DP_ITEMS=() DP_SRC="" DP_GH_REPOS="" DP_GH_BRANCHES="" DP_GH_FILES=""
     _dp_docker_ok || return 1
     dp_app_defaults
-    APP_NAME=$(_dp_ask "Add app" "Short name for the app (small letters, digits, -), e.g. shop" "" _dp_new_name \
+    _dp_gh_open "$t" "repo, branch and service" dp_gh_repos || return 1
+    _dp_repo_items
+    APP_REPO=$(_dp_choose "$t" "GitHub repo (private), as owner/name" "" dp_valid_repo "Write it as owner/name, e.g. me/shop." "${DP_ITEMS[@]}") || return 1
+    def=${APP_REPO#*/}; def=${def,,}; def=${def//[._]/-}; dp_valid_app "$def" || def=""
+    APP_NAME=$(_dp_ask "$t" "Short name for the app (small letters, digits, -), e.g. shop" "$def" _dp_new_name \
         "Use small letters, digits and -, starting with a letter (at most 31).") || return 1
-    APP_REPO=$(_dp_ask "Add app" "GitHub repo (private), as owner/name" "" dp_valid_repo "Write it as owner/name, e.g. me/shop.") || return 1
-    APP_BRANCH=$(_dp_ask "Add app" "Branch to deploy" main dp_valid_branch "Not a branch name.") || return 1
-    APP_COMPOSE=$(_dp_ask "Add app" "Compose file in the repo" docker-compose.prod.yml _dp_valid_compose "Use a file name inside the repo.") || return 1
-    APP_SERVICE=$(_dp_ask "Add app" "Service in $APP_COMPOSE that serves the website" "" dp_valid_service "Not a service name.") || return 1
-    APP_PORT=$(_dp_ask "Add app" "Port the service listens on inside its container" "" dp_valid_port "Use a number 1-65535.") || return 1
+
+    DP_ITEMS=() def=main
+    if [[ -n $DP_GH_TOKEN ]]; then
+        ui_info "$t" "Asking GitHub..."
+        if dp_gh_branches "$APP_REPO"; then
+            _dp_line_items "$DP_GH_BRANCHES" "default branch" dp_valid_branch; def=${DP_ITEMS[0]:-main}
+        else _dp_gh_list_failed "$t" "The branch"; fi
+    fi
+    APP_BRANCH=$(_dp_choose "$t" "Branch to deploy" "$def" dp_valid_branch "Not a branch name." "${DP_ITEMS[@]}") || return 1
+
+    DP_ITEMS=() def=docker-compose.prod.yml
+    if [[ -n $DP_GH_TOKEN ]]; then
+        ui_info "$t" "Asking GitHub..."
+        if dp_gh_compose_files "$APP_REPO" "$APP_BRANCH"; then
+            _dp_line_items "$DP_GH_FILES" "" _dp_valid_compose; def=${DP_ITEMS[0]:-$def}
+        else _dp_gh_list_failed "$t" "The compose file"; fi
+    fi
+    APP_COMPOSE=$(_dp_choose "$t" "Compose file in the repo" "$def" _dp_valid_compose "Use a file name inside the repo." "${DP_ITEMS[@]}") || return 1
+
+    tmp=""
+    if [[ -n $DP_GH_TOKEN ]] && tmp=$(mktemp -d); then
+        ui_info "$t" "Asking GitHub..."
+        dp_gh_file "$APP_REPO" "$APP_BRANCH" "$APP_COMPOSE" "$tmp" || _dp_gh_list_failed "$t" "The service"
+    fi
+    _dp_ask_service "$t" "$tmp" gh; def=$?
+    [[ -z $tmp ]] || rm -rf -- "$tmp"
+    (( def == 0 )) || return 1
     _dp_add_finish || return 1
     _dp_show_workflow
     return 0
@@ -145,15 +172,21 @@ DATABASE_URL is then put in the app's .env."; then
 
 _dp_template_repo() { dp_valid_repo "$1" && _dp_new_name "${1#*/}"; }
 
-# dp_add_from_template  - a repo made from repository-template: only the repo is asked,
+# _dp_add_from_template  - a repo made from repository-template: only the repo is asked,
 # its name is the app's name (the template's workflow uses it too)
-dp_add_from_template() {
-    local t="Add app" text
+_dp_add_from_template() {
+    local t="Add app" text DP_ITEMS=() DP_GH_REPOS=""
     _dp_docker_ok || return 1
     dp_app_defaults
-    APP_REPO=$(_dp_ask "$t" "GitHub repo made from the template, as owner/name" "" _dp_template_repo \
+    _dp_gh_open "$t" "the repo" dp_gh_repos || return 1
+    _dp_repo_items template
+    if [[ -n $DP_GH_TOKEN ]] && (( ${#DP_ITEMS[@]} == 0 )); then
+        ui_msg "$t" "This token sees no repo made from the templates, so all its repos are listed."
+        _dp_repo_items
+    fi
+    APP_REPO=$(_dp_choose "$t" "GitHub repo made from the template, as owner/name" "" _dp_template_repo \
         "Write it as owner/name, e.g. me/shop. The repo's name becomes the app's name:
-small letters, digits and -, starting with a letter (at most 31).") || return 1
+small letters, digits and -, starting with a letter (at most 31)." "${DP_ITEMS[@]}") || return 1
     APP_NAME=${APP_REPO#*/}
     APP_SERVICE=frontend APP_PORT=8080 APP_HEALTH_PATH=/api/health
     _dp_add_finish || return 1
@@ -184,8 +217,16 @@ dp_edit_env() {
 
 _dp_after_change() { ui_yesno "Deploy" "Deploy $APP_NAME now?" && run_visible "Deploy $APP_NAME" dp_deploy "$APP_NAME"; }
 
+# _dp_edit_branch  - prints the new branch of the loaded app
+_dp_edit_branch() {
+    local DP_GH_TOKEN="" DP_GH_BRANCHES="" DP_ITEMS=()
+    _dp_gh_open "Branch" "the branch" dp_gh_branches "$APP_REPO" || return 1
+    [[ -n $DP_GH_TOKEN ]] && _dp_line_items "$DP_GH_BRANCHES" "default branch" dp_valid_branch
+    _dp_choose "Branch" "Branch to deploy" "$APP_BRANCH" dp_valid_branch "Not a branch name." "${DP_ITEMS[@]}"
+}
+
 dp_edit_app() {
-    local app=$1 c v om oh ot
+    local app=$1 c v om oh ot DP_ITEMS=() DP_SRC=""
     while :; do
         dp_app_load "$app" || return 1
         c=$(UI_NOTAGS=1 ui_menu "App: $app" "$APP_REPO ($APP_BRANCH)   $APP_MODE   $(dp_url)
@@ -200,13 +241,12 @@ runner: $(dp_runner_state "$app")" \
             workflow "Show workflow - the file to put in the repo") || return 0
         case $c in
             branch)
-                v=$(_dp_ask "Branch" "Branch to deploy" "$APP_BRANCH" dp_valid_branch "Not a branch name.") || continue
+                v=$(_dp_edit_branch) || continue
                 APP_BRANCH=$v; dp_app_save; _dp_after_change ;;
             service)
-                v=$(_dp_ask "Service" "Service that serves the website" "$APP_SERVICE" dp_valid_service "Not a service name.") || continue
-                APP_SERVICE=$v
-                v=$(_dp_ask "Port" "Port inside its container" "$APP_PORT" dp_valid_port "Use a number 1-65535.") || continue
-                APP_PORT=$v; dp_app_save
+                v=$(dp_current); DP_ITEMS=() DP_SRC=""
+                _dp_ask_service "Service" "${v:+$(dp_rel_dir)/$v}" || continue
+                dp_app_save
                 dp_online || ui_msg "Online" "Could not update the address: $DP_REASON"
                 _dp_after_change ;;
             mode)
@@ -219,7 +259,8 @@ runner: $(dp_runner_state "$app")" \
                 log "deploy: $app mode $om -> $APP_MODE"
                 _dp_after_change ;;
             health)
-                v=$(_dp_ask "Health path" "Path the health check opens, e.g. / or /health" "$APP_HEALTH_PATH" dp_valid_path "Start with / and use plain URL characters.") || continue
+                v=$(_dp_choose "Health path" "Path the health check opens, e.g. / or /health" "$APP_HEALTH_PATH" dp_valid_path "Start with / and use plain URL characters." \
+                    / "the start page" /health "" /healthz "" /api/health "used by the templates") || continue
                 APP_HEALTH_PATH=$v; dp_app_save ;;
             env)      dp_env_menu "$app" ;;
             db)
