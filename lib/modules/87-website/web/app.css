@@ -18,7 +18,7 @@
   --w1:#25386b; --w2:#5a2c50; --w3:#1c4a47; --w4:#1d1b33;
 }}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
+html{overscroll-behavior-y:contain;-webkit-text-size-adjust:100%}
 body{margin:0;font:16px/1.5 var(--font);color:var(--ink);background:var(--w4)}
 h1,h2,h3,p,ul,ol,dl,dd{margin:0;padding:0}
 ul,ol{list-style:none}
@@ -142,9 +142,17 @@ thead th{color:var(--ink2);border:0}
 .tabs a[aria-current]{color:var(--ink);background:var(--press)}
 .tabs .more,.tabs .brand{display:none}
 .toast{position:fixed;z-index:6;left:50%;transform:translateX(-50%);bottom:calc(88px + env(safe-area-inset-bottom));background:var(--solid);color:var(--look);border-radius:22px;padding:9px 18px;font-size:14px;font-weight:600;box-shadow:0 6px 24px #14133026;width:max-content;max-width:calc(100% - 24px);text-align:center}
+.pull{position:fixed;z-index:6;left:50%;top:calc(env(safe-area-inset-top) - 46px);transform:translate(-50%,0);opacity:0;pointer-events:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:var(--solid);color:var(--ink2);box-shadow:0 4px 18px #14133026}
+.pull.ease{transition:transform .2s,opacity .2s}
+.pull.far,.pull.reading{color:var(--cpu)}
+.pull i{display:grid}
+.pull.reading .ic{animation:turn .8s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+.hush{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .lost .grid{filter:grayscale(1);opacity:.75}
 
 @media(min-width:900px){
+  .pull{left:calc(50% + 115px)}
   main{padding:34px 32px 40px 262px;max-width:1480px}
   .grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:stretch}
   .card.w4{grid-column:span 4}
@@ -159,6 +167,6 @@ thead th{color:var(--ink2);border:0}
   .toast{bottom:24px}
   .head h1{font-size:34px}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:3s!important;scroll-behavior:auto!important}}
 @media(prefers-reduced-transparency:reduce){:root{--card:var(--solid);--bar:var(--solid)}.tabs{-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media(prefers-contrast:more){:root{--card:var(--solid);--bar:var(--solid);--ink2:var(--ink)}}

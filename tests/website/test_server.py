@@ -79,6 +79,19 @@ class CacheTest(unittest.TestCase):
         c.get("docker")
         self.assertEqual(len(r.calls), 2)
 
+    def test_a_pull_reads_again_but_not_twice_at_once(self):
+        now = [100.0]
+        r = FakeReader()
+        c = s.TopicCache(r, clock=lambda: now[0])
+        c.get("security", again=True)
+        now[0] += s.AGAIN - 1; c.get("security", again=True)
+        self.assertEqual(len(r.calls), 1, "read a moment ago")
+        now[0] += 1; a = c.get("security", again=True)
+        self.assertEqual(len(r.calls), 2, "long before its time is up")
+        self.assertEqual(a["at"], int(now[0]))
+        c.get("security")
+        self.assertEqual(len(r.calls), 2, "the others get the new answer")
+
     def test_one_read_at_a_time(self):
         r = FakeReader(delay=0.2)
         c = s.TopicCache(r)

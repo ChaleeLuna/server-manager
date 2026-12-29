@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 TTL = {"system": 60, "disks": 60, "services": 10, "ports": 30, "procs": 5, "apps": 15, "docker": 10,
        "dockerdisk": 120, "databases": 30, "security": 600, "alerts": 10, "backups": 60,
        "drive": 600, "updates": 600, "logs": 30}
+AGAIN = 5                                   # a pull to refresh reads a topic again, but not twice in this time
 RETRY = 10                                  # seconds before a failed topic is asked again
 READ_TIMEOUT = 25
 READ_MAX = 8 * 1024 * 1024
@@ -231,14 +232,15 @@ class TopicCache:
     def __init__(self, reader, clock=time.time):
         self.reader, self.clock = reader, clock
         self.locks = {t: threading.Lock() for t in TTL}
-        self.kept, self.next = {}, {}
+        self.kept, self.next, self.read = {}, {}, {}
 
     def _fresh(self, name):
         return name in self.kept and self.clock() < self.next[name]
 
-    def get(self, name):
+    def get(self, name, again=False):
+        """again: the page was pulled down, so do not wait until the kept answer is old"""
         with self.locks[name]:
-            if self._fresh(name):
+            if (self.clock() - self.read[name] < AGAIN if again and name in self.read else self._fresh(name)):
                 return self.kept[name]
             try:
                 a = self.reader(name)
@@ -246,7 +248,7 @@ class TopicCache:
             except (OSError, ValueError) as e:
                 print(f"read {name}: {e}", file=sys.stderr)
                 good = False
-            now = self.clock()
+            now = self.read[name] = self.clock()
             if good:
                 self.kept[name] = {"ok": True, "stale": False, "at": int(now), "data": a["data"]}
             else:
@@ -652,7 +654,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/history" and arg("range") in RANGES:
             return self._send(200, srv.sampler.history.series(arg("range")))
         elif path.startswith("/api/topic/") and path[11:] in TTL:
-            return self._send(200, srv.cache.get(path[11:]))
+            return self._send(200, srv.cache.get(path[11:], again=arg("again") == "1"))
         elif path == "/api/log" and re.fullmatch(r"[\x20-\x7e]{1,300}", arg("id")):
             a = srv.cache.log(arg("id"))
             if a["ok"] or a.get("error") != "unknown":
