@@ -134,10 +134,14 @@ _dp_create_steps() {
         dp_gh_api PUT "/repos/$APP_REPO/$what" ||
             { echo "    not turned on: $DP_GH_ERROR"; DP_CREATE_NOTE="Turn on Dependabot in the repo: Settings / Advanced Security."; }
     done
-    if [[ $(dp_base_dir) != "$DP_TEMPLATE_DIR" ]] &&       # 409 = made by an earlier try
-       ! dp_gh_api POST "/repos/$APP_REPO/actions/variables" \
-            "$(jq -nc --arg v "$(dp_base_dir)" '{name: "SERVER_MANAGER_DIR", value: $v}')" && [[ $DP_GH_CODE != 409 ]]; then
-        DP_REASON="repo variable SERVER_MANAGER_DIR: $DP_GH_ERROR"; return 1
+    if [[ $(dp_base_dir) != "$DP_TEMPLATE_DIR" ]]; then
+        if ! dp_gh_api POST "/repos/$APP_REPO/actions/variables" \
+            "$(jq -nc --arg v "$(dp_base_dir)" '{name: "SERVER_MANAGER_DIR", value: $v}')" &&
+           [[ $DP_GH_CODE != 409 ]]; then                  # 409 = made by an earlier try
+            DP_REASON="repo variable SERVER_MANAGER_DIR: $DP_GH_ERROR"; return 1
+        fi
+        # before the runner is there to take it: that run looks for the tool in the default folder
+        dp_gh_cancel_waiting "$APP_REPO" || { DP_REASON="first deploy: $DP_GH_ERROR"; return 1; }
     fi
     had=$(_dp_history_count)
     if [[ $(dp_runner_state "$APP_NAME") != running ]]; then

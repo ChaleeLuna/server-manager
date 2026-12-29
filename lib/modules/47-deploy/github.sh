@@ -91,6 +91,29 @@ dp_gh_last_run() {
     DP_GH_RUN=$(_dp_gh_get '.workflow_runs[0] // empty | "\(.status) \(.conclusion // "-") \(.html_url // "")"')
 }
 
+# dp_gh_cancel_waiting <owner/name>  - cancels the newest deploy run if no runner has it yet, and
+# waits until it is over. GitHub reads the repo variables when a run is made, so the run made
+# with the repo does not know a variable that was added after it.
+dp_gh_cancel_waiting() {
+    local i asked=""
+    for (( i = 0; i < 20; i++ )); do
+        if ! dp_gh_last_run "$1"; then
+            [[ $DP_GH_CODE == 404 ]] || return 1         # a new repo: workflow not known yet
+        fi
+        case $DP_GH_RUN in
+            "")                       (( i < 5 )) || return 0 ;;     # it can show up a little late
+            completed*|in_progress*)  return 0 ;;
+            *)  if [[ -z $asked ]]; then
+                    dp_gh_api POST "/repos/$1/actions/runs/${DP_GH_RUN##*/}/cancel" ||
+                        [[ $DP_GH_CODE == 409 ]] || return 1         # 409 = it just ended
+                    asked=1
+                fi ;;
+        esac
+        _dp_poll_sleep 2
+    done
+    DP_GH_ERROR="the waiting run could not be cancelled in time"; return 1
+}
+
 # dp_gh_start_deploy <owner/name>  - uses the run that already waits for the runner, or starts one
 dp_gh_start_deploy() {
     dp_gh_last_run "$1" || return 1
