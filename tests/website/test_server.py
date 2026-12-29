@@ -350,7 +350,9 @@ class HttpTest(unittest.TestCase):
         cls.srv = s.make_server(0, s.Gate(OWNER, HOST), s.TopicCache(cls.reader), sampler, cls.web,
                                 s.Login("me", s.hash_password(PASSWORD)), s.Sessions(os.path.join(tempfile.mkdtemp(), "sessions")))
         cls.port = cls.srv.server_address[1]
+        cls.srv.daemon_threads = False                  # server_close waits for the answers under way
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.srv.server_close); cls.addClassCleanup(cls.srv.shutdown)     # last one first
         cls.stored = cls.srv.login.stored
         GOOD["Cookie"] = "x=1; " + s.COOKIE + "=" + cls.srv.sessions.make("test", "")
 
@@ -503,8 +505,10 @@ class SocketReaderTest(unittest.TestCase):
         path = os.path.join(tempfile.mkdtemp(), "s"); l = socket.socket(socket.AF_UNIX); l.bind(path); l.listen()
         got = []
         def run():
-            c, _ = l.accept(); got.append(c.makefile("rb").readline()); c.sendall(reply); c.close()
-        threading.Thread(target=run, daemon=True).start()
+            with l, l.accept()[0] as c, c.makefile("rb") as f:
+                got.append(f.readline()); c.sendall(reply)
+        # a thread that still writes to stderr when Python ends makes it crash (exit 134)
+        t = threading.Thread(target=run, daemon=True); t.start(); self.addCleanup(t.join, 5)
         return path, got
 
     def test_asks_and_reads(self):
