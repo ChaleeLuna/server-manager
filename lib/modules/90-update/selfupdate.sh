@@ -203,6 +203,7 @@ tool_rollback() {
     prev=$(selfupdate_prev_version) || { ui_msg "$t" "No previous version is kept."; return; }
     ui_yesno "$t" "Go back from v$VERSION to v$prev?
 v$VERSION is kept, so you can update to it again later." || return
+    declare -F wb_before_rollback >/dev/null && wb_before_rollback "$(su_prev_dir)"
     selfupdate_rollback || { ui_msg "$t" "$SU_ERROR"; return; }
     cache_clear release
     log "tool rolled back v$VERSION -> v$prev"

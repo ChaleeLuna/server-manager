@@ -83,10 +83,10 @@ dp_list_apps() {
     done | sort
 }
 
-# dp_free_port <start>  - first port not listening and not given to an app
+# dp_free_port <start>  - first port not listening and not given to an app or the website
 dp_free_port() {
     local p=$1 taken
-    taken=$(cat "$DP_APPS_DIR"/*/app.conf 2>/dev/null | sed -nE 's/^APP_(LOCAL|TS)_PORT=([0-9]+)$/\2/p')
+    taken=$(cat "$DP_APPS_DIR"/*/app.conf "$CONF_DIR/web.conf" 2>/dev/null | sed -nE 's/^(APP_LOCAL_|APP_TS_|WB_LOCAL_|WB_)PORT=([0-9]+)$/\2/p')
     while (( p <= 65535 )); do
         if [[ -z $(ss -ltnH "sport = :$p" 2>/dev/null) ]] && ! grep -qx "$p" <<<"$taken"; then echo "$p"; return 0; fi
         p=$(( p + 1 ))

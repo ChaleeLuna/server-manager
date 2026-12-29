@@ -220,4 +220,120 @@ test_security_topic() {
     assert_true "has the check list" test "$(j "$o" '.data.items | length')" -gt 3
 }
 
+# ---- turning on and off --------------------------------------------------------------------
+_ready_server() {
+    _tailscale_reply() {
+        case "$*" in
+            "status --json") echo "${TS_JSON:-{\"Self\":{\"DNSName\":\"box.tail1.ts.net.\",\"UserID\":7\},\"User\":{\"7\":{\"LoginName\":\"me@example.com\"\}\}\}}" | sed 's/\\}/}/g' ;;
+            "serve status --json") echo "${TS_SERVE:-{\}}" | sed 's/\\}/}/g' ;;
+            "serve --bg"*) return "${TS_RC:-0}" ;;
+        esac
+    }
+    ss() { [[ $* == *:19001* && -n ${BUSY:-} ]] && echo LISTEN; return 0; }
+    _curl_reply() { printf '%s' "${CURL:-200}"; }
+    _systemctl_reply() { [[ $1 == is-enabled ]] && { [[ -f $T/units/server-manager-web.service ]]; return; }; return 0; }
+    getent() { [[ $1 == passwd && $2 == server-manager-web ]] && { [[ -f $T/user ]]; return; }; command getent "$@"; }
+    _useradd_reply() { touch "$T/user"; }
+    _userdel_reply() { rm -f "$T/user"; }
+    WB_WAIT=1 WB_HISTORY=$T/history
+}
+test_turn_on() {
+    _ready_server; ANSWERS=yes
+    assert_true "turn on" wb_on
+    assert_contains "$(cat "$T/ui.log")" "me@example.com" "asks about the account"
+    assert_contains "$(cat "$T/ui.log")" "https://box.tail1.ts.net:9001" "shows the address"
+    assert_contains "$(cat "$T/tailscale.log")" "serve --bg --https=9001 http://127.0.0.1:19001" "served"
+    assert_eq "600" "$(stat -c %a "$CONF_DIR/web.conf")" "settings are private"
+    local u; u=$(cat "$T"/units/*)
+    assert_contains "$u" "User=server-manager-web" "own user"
+    assert_contains "$u" "SocketMode=0600" "socket is private"
+    assert_contains "$u" "--web-read" "reader"
+    assert_contains "$u" "CollectMode=inactive-or-failed" "a failed read is not a failed service"
+    assert_true "is on" wb_enabled
+}
+test_turn_on_says_no() {
+    _ready_server; ANSWERS=no
+    assert_false "not turned on" wb_on
+    assert_eq "" "$(ls "$T/units")" "nothing made"
+}
+test_turn_on_failures_leave_nothing() {
+    _ready_server
+    local w
+    for w in health serve port; do
+        rm -f "$T/answers"; : >"$T/ui.log"; ANSWERS=yes CURL=200 TS_RC=0 TS_SERVE=""
+        case $w in health) CURL=000 ;; serve) TS_RC=1 ;; port) TS_SERVE='{"TCP":{"9001":{"HTTPS":true}}}' ;; esac
+        assert_false "$w" wb_on
+        assert_eq "" "$(ls "$T/units")" "$w: no units left"
+        assert_false "$w: no settings left" test -f "$CONF_DIR/web.conf"
+        assert_false "$w: no user left" test -f "$T/user"
+        assert_contains "$(cat "$T/ui.log")" "MSG Website" "$w: says why"
+    done
+    assert_contains "$(cat "$T/ui.log")" "9001" "names the port"
+}
+test_turn_on_needs() {
+    _ready_server
+    has_systemd() { return 1; }; assert_false "systemd" wb_on
+    has_systemd() { return 0; }
+    dp_ts_dnsname() { return 1; }; assert_false "tailscale" wb_on
+    assert_contains "$(cat "$T/ui.log")" "Deploy > Tailscale" "says where"
+}
+test_app_owns_the_port() {
+    _ready_server; _secrets; sed -i 's/8443/9001/' "$DP_APPS_DIR/shop/app.conf"; ANSWERS=yes
+    assert_false "an app has 9001" wb_on
+    assert_contains "$(cat "$T/ui.log")" "shop" "names the app"
+}
+test_tagged_server_asks_for_the_account() {
+    _ready_server; ANSWERS=$'you@example.com\nyes'
+    TS_JSON='{"Self":{"DNSName":"box.tail1.ts.net.","UserID":9},"User":{"9":{"LoginName":"tagged-devices"}}}'
+    assert_true "on" wb_on
+    assert_contains "$(cat "$CONF_DIR/web.conf")" "WB_OWNER=you@example.com" "typed account"
+}
+test_busy_local_port_is_skipped() {
+    _ready_server; ANSWERS=yes BUSY=1; wb_on
+    assert_contains "$(cat "$CONF_DIR/web.conf")" "WB_LOCAL_PORT=19002" "next port"
+}
+test_turn_off() {
+    _ready_server; ANSWERS=yes; wb_on; mkdir -p "$WB_HISTORY"
+    assert_true "off" wb_off
+    assert_eq "" "$(ls "$T/units")" "units gone"
+    assert_contains "$(cat "$T/tailscale.log")" "serve --https=9001 off" "not served"
+    assert_false "settings gone" test -f "$CONF_DIR/web.conf"
+    assert_true "history kept" test -d "$WB_HISTORY"
+    rm -f "$T/answers"; wb_on; wb_off yes
+    assert_false "history deleted" test -d "$WB_HISTORY"
+}
+test_ports_are_not_given_to_apps() {
+    _ready_server; ANSWERS=yes; wb_on
+    assert_eq 19002 "$(dp_free_port 19001)" "local port"
+    assert_eq 9002 "$(dp_free_port 9001)" "tailscale port"
+}
+test_update_restarts_once() {
+    _ready_server; ANSWERS=yes; wb_on; : >"$T/systemctl.log"
+    wb_after_update; assert_not_contains "$(cat "$T/systemctl.log")" "restart" "same version"
+    VERSION=9.0.0; wb_after_update; assert_contains "$(cat "$T/systemctl.log")" "restart server-manager-web.service" "new version"
+    : >"$T/systemctl.log"; wb_after_update; assert_not_contains "$(cat "$T/systemctl.log")" "restart" "once"
+}
+test_nothing_to_do_when_off() {
+    _ready_server; wb_after_update; wb_before_rollback "$T/old"
+    assert_not_contains "$(cat "$T/systemctl.log")" "restart" "off stays off"
+}
+test_rollback_to_a_version_without_it() {
+    _ready_server; ANSWERS=yes; wb_on
+    mkdir -p "$T/old/lib/modules/87-website"; wb_before_rollback "$T/old"; assert_true "kept when it has the website" wb_enabled
+    wb_before_rollback "$T/older"; assert_false "off" wb_enabled
+    assert_contains "$(tail -5 "$T/ui.log")" "website" "says so"
+}
+test_restore_todo_names_the_website() {
+    assert_not_contains "$(sb_todo_text "")" "Website" "not used"
+    echo WB_PORT=9001 >"$CONF_DIR/web.conf"
+    assert_contains "$(sb_todo_text "")" "Website > Turn on" "to do"
+}
+test_change_account() {
+    _ready_server; ANSWERS=yes; wb_on; rm "$T/answers"; ANSWERS=$'bad name\n'; wb_account
+    assert_contains "$(cat "$CONF_DIR/web.conf")" "WB_OWNER=me@example.com" "bad name refused"
+    rm "$T/answers"; ANSWERS=$'new@example.com\n'; wb_account
+    assert_contains "$(cat "$CONF_DIR/web.conf")" "WB_OWNER=new@example.com" "changed"
+    assert_contains "$(tail -1 "$T/systemctl.log")" "restart" "takes effect"
+}
+
 run_tests "${1:-}"

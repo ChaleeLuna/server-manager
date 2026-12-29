@@ -95,6 +95,7 @@ if [[ ${1:-} == --web-read ]]; then
     exit $?
 fi
 
+wb_after_update
 log "---- session start (ui=$UI)"
 main_menu
 log "---- session end"

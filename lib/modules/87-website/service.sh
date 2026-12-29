@@ -1,0 +1,218 @@
+# shellcheck shell=bash
+# =============================================================================
+#  87-website/service.sh - turning the website on and off
+#    server-manager-web.service       the page: own user, no rights, 127.0.0.1 only
+#    server-manager-web-read.socket   starts server-manager.sh --web-read as root for
+#                                     each question; only the user above can open it
+#    tailscale serve :9001            HTTPS on the tailnet, says who is asking
+# =============================================================================
+
+wb_unit_web() {
+    cat <<EOF
+# Created by server-manager (Website). Turn off from the menu: Website.
+[Unit]
+Description=server-manager website
+After=network.target tailscaled.service
+Requires=$WB_READ.socket
+
+[Service]
+User=$WB_USER
+EnvironmentFile=$WB_CONF
+Environment=WB_SOCKET=$WB_SOCKET
+BindReadOnlyPaths="$BASE_DIR/lib/modules/87-website":/run/server-manager-web-app
+ExecStart=/usr/bin/python3 -I -B /run/server-manager-web-app/server.py
+Restart=on-failure
+RestartSec=5
+StateDirectory=server-manager-web
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallFilter=@system-service
+MemoryMax=200M
+TasksMax=100
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+wb_unit_socket() {
+    cat <<EOF
+# Created by server-manager (Website)
+[Unit]
+Description=server-manager website - questions to the read-only reader
+
+[Socket]
+ListenStream=$WB_SOCKET
+SocketUser=$WB_USER
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target
+EOF
+}
+
+# ProtectSystem: whatever the reader runs, it cannot write outside its own state folder
+wb_unit_reader() {
+    cat <<EOF
+# Created by server-manager (Website). Reads one topic and ends.
+[Unit]
+Description=server-manager website reader
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/bin/bash "$BASE_DIR/server-manager.sh" --web-read
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=20
+Nice=10
+LogLevelMax=warning
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$STATE_DIR $LOG_FILE
+RuntimeDirectory=sshd
+RuntimeDirectoryPreserve=yes
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelModules=yes
+EOF
+}
+
+_wb_units_write() {
+    wb_unit_web    >"$WB_UNIT_DIR/$WB_UNIT.service" &&
+    wb_unit_socket >"$WB_UNIT_DIR/$WB_READ.socket" &&
+    wb_unit_reader >"$WB_UNIT_DIR/$WB_READ@.service" && systemctl daemon-reload
+}
+
+# the account that owns this server on the tailnet; nothing for a tagged server
+wb_ts_owner() {
+    local o; o=$(tailscale status --json 2>/dev/null | jq -r '(.Self.UserID | tostring) as $id | .User[$id].LoginName // empty' 2>/dev/null)
+    wb_valid_owner "$o" && echo "$o"
+}
+
+# who already uses the Tailscale port: an app's name, "another program", or nothing
+_wb_port_user() {
+    local a
+    for a in $(dp_list_apps); do ( dp_app_load "$a" && [[ $APP_TS_PORT == "$1" ]] ) && { echo "the app $a"; return; }; done
+    tailscale serve status --json 2>/dev/null | jq -e --arg p "$1" '.TCP[$p]' >/dev/null 2>&1 && echo "another program"
+}
+
+# wb_healthy  - waits until the page answers the owner (this shell is root, like tailscaled)
+wb_healthy() {
+    local i code
+    for (( i = 0; i < ${WB_WAIT:-15}; i++ )); do
+        code=$(curl -s -o /dev/null --noproxy '*' -m 5 -w '%{http_code}' -H "Host: $WB_HOST:$WB_PORT" \
+               -H "Tailscale-User-Login: $WB_OWNER" "http://127.0.0.1:$WB_LOCAL_PORT/api/live" 2>/dev/null)
+        [[ $code == 200 ]] && return 0
+        sleep 1
+    done
+    return 1
+}
+
+# removes everything turning on made, except the history. ${x:?} stops instead of
+# deleting the wrong thing when a name is empty.
+_wb_remove() {
+    systemctl disable --now "$WB_UNIT.service" "$WB_READ.socket" >/dev/null 2>&1
+    rm -f -- "${WB_UNIT_DIR:?}/${WB_UNIT:?}.service" "${WB_UNIT_DIR:?}/${WB_READ:?}.socket" "${WB_UNIT_DIR:?}/${WB_READ:?}@.service"
+    systemctl daemon-reload >/dev/null 2>&1
+    rm -f -- "${WB_CONF:?}" "${WB_SOCKET:?}" "${STATE_DIR:?}/website-version"
+    getent passwd "$WB_USER" >/dev/null 2>&1 && userdel "$WB_USER" >/dev/null 2>&1
+    return 0
+}
+
+_wb_fail() { _wb_remove; log "FAIL website: $1"; ui_msg "Website" "The website was not turned on: $1
+Nothing was left behind."; return 1; }
+
+wb_need_python() {
+    [[ -x /usr/bin/python3 ]] || run_visible "Installing Python" apt-get install -y python3
+    /usr/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null
+}
+
+wb_on() {
+    local t="Website" used host
+    has_systemd || { ui_msg "$t" "The website needs systemd."; return 1; }
+    if ! dp_ts_installed || ! host=$(dp_ts_dnsname); then
+        ui_msg "$t" "The website is only reachable through Tailscale, and this server is not
+connected to it yet. First: Deploy > Tailscale > Install, then Log in."; return 1
+    fi
+    dp_need_jq || { ui_msg "$t" "jq could not be installed."; return 1; }
+    wb_need_python || { ui_msg "$t" "Python 3.8 or newer is needed and could not be installed."; return 1; }
+    wb_load; WB_HOST=$host
+    used=$(_wb_port_user "$WB_PORT")
+    [[ -z $used ]] || { ui_msg "$t" "Port $WB_PORT is already used on Tailscale by $used."; return 1; }
+    WB_OWNER=$(wb_ts_owner) || WB_OWNER=$(ui_input "$t" "Which Tailscale account may open the website (its log in name)?") || return 1
+    wb_valid_owner "$WB_OWNER" || { ui_msg "$t" "That is not a Tailscale log in name (name@example.com)."; return 1; }
+    ui_yesno "$t" "Turn on the website?
+
+Address  : $(wb_url)
+Opens for: $WB_OWNER, and nobody else
+
+It only shows things. It cannot change the server, and passwords,
+tokens and .env values are hidden." || return 1
+
+    WB_LOCAL_PORT=$(dp_free_port 19001)
+    getent passwd "$WB_USER" >/dev/null 2>&1 ||
+        useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$WB_USER" ||
+        { _wb_fail "the user $WB_USER could not be made"; return 1; }
+    wb_save
+    _wb_units_write || { _wb_fail "systemd did not take its settings"; return 1; }
+    systemctl enable --now "$WB_READ.socket" "$WB_UNIT.service" >/dev/null 2>&1 && wb_healthy ||
+        { _wb_fail "it did not start
+$(journalctl -u "$WB_UNIT" -n 5 --no-pager -q -o cat 2>/dev/null)"; return 1; }
+    dp_ts_serve_on "$WB_PORT" "$WB_LOCAL_PORT" || { _wb_fail "$DP_REASON"; return 1; }
+    echo "$VERSION" >"$STATE_DIR/website-version"
+    log "website: ON $(wb_url) for $WB_OWNER"
+    wb_address_page
+}
+
+# wb_off [yes]  - yes = the history goes too
+wb_off() {
+    wb_load
+    dp_ts_serve_off "$WB_PORT"
+    _wb_remove
+    if [[ ${1:-} == yes ]]; then
+        rm -f -- "${WB_HISTORY:?}/minute" "${WB_HISTORY:?}/quarter" "${WB_HISTORY:?}/minute.new" "${WB_HISTORY:?}/quarter.new"
+        rmdir -- "${WB_HISTORY:?}" 2>/dev/null
+    fi
+    log "website: OFF"
+    return 0
+}
+
+wb_restart() { systemctl restart "$WB_UNIT.service" >/dev/null 2>&1; }
+
+# called when the tool starts: after an update (or going back) the units are written again
+# and the page starts from the new files
+wb_after_update() {
+    [[ $(cat "$STATE_DIR/website-version" 2>/dev/null) != "$VERSION" ]] || return 0
+    wb_enabled && wb_load || return 0
+    _wb_units_write && wb_restart && log "website: restarted for v$VERSION"
+    echo "$VERSION" >"$STATE_DIR/website-version"
+}
+
+# wb_before_rollback <folder of that version>  - a version without the website cannot run it
+wb_before_rollback() {
+    [[ -d $1/lib/modules/87-website ]] && return 0
+    wb_enabled || return 0
+    wb_off
+    ui_msg "Website" "That version has no website, so the website was turned off.
+Its history is kept. After the next update: Website > Turn on."
+}

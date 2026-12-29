@@ -384,6 +384,7 @@ sb_todo_text() {
             echo "- $a: Deploy > Apps > Edit app > Runner - install it again (a new token from GitHub), then push or re-run the workflow to deploy it."
         done
         (( ${#apps[@]} )) && echo "- Public apps answer once they are deployed again."
+        [[ -f $CONF_DIR/web.conf ]] && echo "- Website: Website > Turn on (after Tailscale is logged in)."
         echo "- App data in Docker volumes was not in the backup."
         if grep -q '^FAILED' <<<"$results"; then
             echo; echo "These steps FAILED:"; grep '^FAILED' <<<"$results"
