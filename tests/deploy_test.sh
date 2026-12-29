@@ -898,6 +898,7 @@ test_networks_real_failure_is_reported() {
 # --- Create app: repo on GitHub + first deploy ----------------------------------------------
 # _gh_stub  - a small GitHub: $T/repo exists once the repo was made; _gh_override answers first
 _gh_stub() {
+    SM_BASE_DIR=/opt/server-manager
     _gh_override() { return 1; }
     _curl_reply() {
         local m=GET url a prev=""
@@ -1018,8 +1019,52 @@ test_create_app_private_needs_login() {
     assert_contains "$(cat "$T/ui.log")" "Tailscale > Log in" "what to do"; assert_not_contains "$(_gh_log)" "POST" "nothing made"
 }
 test_create_app_sets_the_tool_folder() {
-    _gh_stub; SM_BASE_DIR=/srv/sm; ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'
+    _gh_stub; _gh_early_run; SM_BASE_DIR=/srv/sm; ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'
     dp_create_app >"$T/out"; assert_contains "$(_gh_log)" 'POST /repos/me/shop/actions/variables {"name":"SERVER_MANAGER_DIR","value":"/srv/sm"}' "variable"
+}
+# _gh_early_run  - GitHub queued a run when the repo was made, before the variable: $T/early holds
+# its status; $T/late = number of lists it is still missing from; a cancel ends it one list later
+_gh_early_run() {
+    echo "${1:-queued}" >"$T/early"
+    DP_BUILD_TIMEOUT=-590       # wait about 10 s for a deploy that never comes, not 30 minutes
+    _gh_override() {
+        local st; case "$1 $2" in
+            "GET /repos/me/shop/actions/workflows/deploy.yml/runs"*)
+                if [[ -s $T/late ]]; then sed -i 1d "$T/late"; printf '{"workflow_runs":[]}\n200'; return 0; fi
+                st=$(cat "$T/early"); [[ $st != cancelling ]] || { echo completed >"$T/early"; st=queued; }
+                printf '{"workflow_runs":[{"status":"%s","conclusion":null,"html_url":"https://github.com/me/shop/actions/runs/7"}]}\n200' "$st" ;;
+            "POST /repos/me/shop/actions/runs/7/cancel") echo cancelling >"$T/early"; printf '{}\n202' ;;
+            "POST /repos/me/shop/actions/workflows/deploy.yml/dispatches") _fake_deploy; printf '\n204' ;;
+            *) return 1 ;;
+        esac; }
+    dp_runner_install() { echo "runner sees $(cat "$T/early")" >>"$T/calls"; touch "$T/runner.on"; }
+}
+test_create_app_replaces_the_run_made_before_the_variable() {
+    _gh_stub; _gh_early_run; SM_BASE_DIR=/srv/sm; ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'
+    dp_create_app >"$T/out"; assert_eq 0 $? "ok"
+    assert_contains "$(_gh_log)" "POST /repos/me/shop/actions/runs/7/cancel" "old run cancelled"
+    assert_eq "runner sees completed" "$(cat "$T/calls")" "gone before the runner comes"
+    assert_contains "$(_gh_log)" 'dispatches {"ref":"main"}' "new run"
+}
+test_create_app_waits_for_the_early_run_to_show_up() {
+    _gh_stub; _gh_early_run; printf '1\n2\n' >"$T/late"; SM_BASE_DIR=/srv/sm; ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'
+    dp_create_app >"$T/out"; assert_eq 0 $? "ok"
+    assert_contains "$(_gh_log)" "runs/7/cancel" "old run cancelled"
+}
+test_create_app_keeps_the_run_in_the_default_folder() {
+    _gh_stub; SM_BASE_DIR=/opt/server-manager; ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'
+    dp_create_app >"$T/out"; assert_eq 0 $? "ok"
+    assert_not_contains "$(_gh_log)" "/cancel" "not cancelled"; assert_not_contains "$(_gh_log)" "/dispatches" "no second run"
+}
+test_cancel_waiting_leaves_a_started_run() {
+    _gh_stub; _gh_early_run in_progress
+    assert_true "fine" dp_gh_cancel_waiting me/shop; assert_not_contains "$(_gh_log)" "/cancel" "not cancelled"
+}
+test_cancel_waiting_reports_a_refusal() {
+    _gh_stub; _gh_early_run
+    eval "_early$(declare -f _gh_override)"
+    _gh_override() { [[ $2 != */cancel ]] || { printf '{"message":"Resource not accessible"}\n403'; return 0; }; _early_gh_override "$@"; }
+    dp_gh_cancel_waiting me/shop; assert_eq 1 $? "fails"; assert_contains "$DP_GH_ERROR" "403" "why"
 }
 test_create_app_offers_test_link_without_domain() {
     _gh_stub; dp_quick_start() { echo https://x.trycloudflare.com; }
