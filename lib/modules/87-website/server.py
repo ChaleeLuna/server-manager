@@ -1,14 +1,17 @@
 """server-manager website: the web process.
 
 Runs as its own user without rights, listens on 127.0.0.1 behind `tailscale serve`, and only
-answers GET and HEAD. Numbers come from /proc; everything else is asked from the root
+answers GET and HEAD, except for logging in and out. Numbers come from /proc; everything else is asked from the root
 reader (server-manager.sh --web-read) over a unix socket, one topic at a time.
 Python standard library only.
 """
+import hashlib
+import hmac
 import json
 import math
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -71,6 +74,131 @@ class Gate:
         return bool(uid == 0 and self.owner and self.host
                     and login and login.strip().lower() == self.owner
                     and host and host.strip().lower() == self.host)
+
+
+# ---- user name and password -----------------------------------------------------------------
+def _scrypt(password, salt, n, r, p):
+    return hashlib.scrypt(password.encode("utf-8", "replace"), salt=salt, n=n, r=r, p=p, maxmem=80 * 1024 * 1024, dklen=32)
+
+
+def hash_password(password):
+    salt, n, r, p = secrets.token_bytes(16), 32768, 8, 1
+    return f"scrypt:{n}:{r}:{p}:{salt.hex()}:{_scrypt(password, salt, n, r, p).hex()}"
+
+
+def check_password(password, stored):
+    try:
+        kind, n, r, p, salt, want = stored.split(":")
+        return kind == "scrypt" and hmac.compare_digest(
+            _scrypt(password, bytes.fromhex(salt), int(n), int(r), int(p)), bytes.fromhex(want))
+    except ValueError:
+        return False
+
+
+class Login:
+    """one user name and password; after 5 wrong tries each next one has to wait longer"""
+    def __init__(self, user, stored, clock=time.monotonic):
+        self.user, self.stored, self.clock = user, stored, clock
+        self.ready = bool(user and stored)
+        self.wrong, self.until, self.lock = 0, 0.0, threading.Lock()
+
+    def wait(self):
+        return max(0, math.ceil(self.until - self.clock()))
+
+    def check(self, user, password):
+        with self.lock:                                 # one at a time: it takes memory on purpose
+            if not self.ready or self.wait():
+                return False
+            good = check_password(password, self.stored)
+            if hmac.compare_digest(user.encode("utf-8", "replace"), self.user.encode("utf-8", "replace")) and good:
+                self.wrong = 0
+                return True
+            self.wrong += 1
+            if self.wrong >= 5:
+                self.until = self.clock() + min(900, 30 * 2 ** min(self.wrong - 5, 10))
+            return False
+
+
+def device(agent):
+    a = agent or ""
+    find = lambda names: next((n for k, n in names if k in a), "")
+    kind = find((("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("CrOS", "Chromebook"),
+                 ("Macintosh", "Mac"), ("Windows", "Windows"), ("Linux", "Linux")))
+    browser = find((("Edg", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser", "Samsung Internet"), ("Firefox/", "Firefox"),
+                    ("FxiOS", "Firefox"), ("Chrome/", "Chrome"), ("CriOS", "Chrome"), ("Safari/", "Safari")))
+    return ", ".join(x for x in (kind, browser) if x) or "Unknown device"
+
+
+COOKIE = "__Host-server-manager"
+COOKIE_AGE = 400 * 86400                    # the longest a browser allows; every visit starts it again
+
+
+class Sessions:
+    """One file per logged in device, named after the hash of its token. No end date: a session
+    lives as long as its file, so the menu logs a device out by deleting it, at once."""
+    def __init__(self, folder):
+        self.folder = folder
+
+    @staticmethod
+    def name(token):
+        return hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+
+    def make(self, device_name, ip):
+        os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        token = secrets.token_urlsafe(32)
+        with open(os.path.join(self.folder, self.name(token)), "x") as f:
+            json.dump({"at": int(time.time()), "device": device_name, "ip": ip}, f)
+        return token
+
+    def known(self, token):
+        if not token:
+            return False
+        path = os.path.join(self.folder, self.name(token))
+        try:                                            # utime never makes a file: a deleted one stays deleted
+            if time.time() - os.stat(path).st_mtime > 60:
+                os.utime(path)
+            return True
+        except OSError:
+            return False
+
+    def end(self, token):
+        self.kick(self.name(token))
+
+    def _files(self):
+        try:
+            return [f for f in os.listdir(self.folder) if re.fullmatch(r"[0-9a-f]{64}", f)]
+        except OSError:
+            return []
+
+    def list(self):
+        """newest used first"""
+        clean = lambda v: re.sub(r"[^\x20-\x7e]+", " ", str(v))[:60]
+        rows = []
+        for f in self._files():
+            path = os.path.join(self.folder, f)
+            try:
+                used = int(os.stat(path).st_mtime)
+                with open(path, errors="replace") as h:
+                    d = json.load(h)
+                rows.append({"id": f[:12], "used": used, "at": int(d["at"]), "device": clean(d["device"]), "ip": clean(d["ip"])})
+            except OSError:
+                continue
+            except (ValueError, KeyError, TypeError):
+                rows.append({"id": f[:12], "used": used, "at": used, "device": "Unknown device", "ip": ""})
+        return sorted(rows, key=lambda r: -r["used"])
+
+    def kick(self, which):
+        for f in self._files():
+            if which == "all" or (re.fullmatch(r"[0-9a-f]{12,64}", which) and f.startswith(which)):
+                try:
+                    os.unlink(os.path.join(self.folder, f))
+                except FileNotFoundError:
+                    pass
+        if which == "all":
+            try:
+                os.rmdir(self.folder)
+            except OSError:
+                pass
 
 
 # ---- topics from the root reader -----------------------------------------------------------
@@ -334,7 +462,7 @@ class Sampler:
                 print(f"sample: {e}", file=sys.stderr)
             for _ in range(5):                          # 10 s, or 2 s when watched
                 time.sleep(2)
-                if time.monotonic() - self.watched < 10:
+                if self.now is None or time.monotonic() - self.watched < 10:
                     break
 
 
@@ -425,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
-    def _send(self, code, body, kind="application/json", store=False):
+    def _send(self, code, body, kind="application/json", store=False, cookie=None):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
         self.send_response(code)
@@ -434,7 +562,9 @@ class Handler(BaseHTTPRequestHandler):
                      ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"),
                      ("Referrer-Policy", "no-referrer"), ("Cross-Origin-Resource-Policy", "same-origin")):
             self.send_header(k, v)
-        if code in (403, 405):
+        if cookie is not None:
+            self.send_header("Set-Cookie", f"{COOKIE}={cookie}; Path=/; Max-Age={COOKIE_AGE if cookie else 0}; Secure; HttpOnly; SameSite=Strict")
+        if code in (400, 403, 405):
             self.send_header("Connection", "close")
             self.close_connection = True
         self.end_headers()
@@ -450,12 +580,55 @@ class Handler(BaseHTTPRequestHandler):
             self.uid = connection_uid(self.client_address[1], self.server.server_address[1])
         if not self.server.gate.allowed(self.uid, self._one("Tailscale-User-Login"), self._one("Host")):
             self._send(403, {"error": "forbidden"})
+        elif self.command == "POST" and self.path in ("/api/login", "/api/logout"):
+            self._post()
         elif self.command not in ("GET", "HEAD"):
             self._send(405, {"error": "view only"})
         else:
             self._route()
 
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _go
+
+    def _token(self):
+        for part in (self._one("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE:
+                return v
+        return None
+
+    def _need_login(self):
+        self._send(401, {"error": "login" if self.server.login.ready else "no-login-set"})
+
+    def _post(self):
+        srv = self.server
+        # other apps on this server have the same name with another port; only this page may ask
+        if (self._one("Origin") or "").lower() != "https://" + srv.gate.host:
+            return self._send(403, {"error": "forbidden"})
+        size = self._one("Content-Length") or ""
+        if not re.fullmatch(r"[0-9]{1,4}", size) or int(size) > 4096:
+            return self._send(400, {"error": "bad request"})
+        raw = self.rfile.read(int(size))
+        if self.path == "/api/logout":
+            srv.sessions.end(self._token() or "")
+            return self._send(200, {"ok": True}, cookie="")
+        try:
+            a = json.loads(raw)
+            user, password = a["user"], a["password"]
+            if not (isinstance(user, str) and isinstance(password, str)):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return self._send(400, {"error": "bad request"})
+        if not srv.login.ready:
+            return self._need_login()
+        if srv.login.wait():
+            return self._send(429, {"error": "wait", "seconds": srv.login.wait()})
+        if not srv.login.check(user, password):
+            print("log in: wrong user name or password", file=sys.stderr)
+            return self._send(401, {"error": "wrong"})
+        ip = (self._one("X-Forwarded-For") or "").split(",")[0].strip()
+        token = srv.sessions.make(device(self._one("User-Agent")), ip)
+        print("log in: ok", file=sys.stderr)
+        self._send(200, {"ok": True}, cookie=token)
 
     def _route(self):
         srv, url = self.server, urlsplit(self.path)
@@ -468,11 +641,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), kind, store=True)
             except OSError:
                 pass
+        elif path.startswith("/api/") and not (srv.login.ready and srv.sessions.known(self._token())):
+            return self._need_login()
         elif path == "/api/live":
             return self._send(200, srv.sampler.live() or {})
         elif path == "/api/state":
             live = srv.sampler.live()
-            return self._send(200, {**overall(srv.cache.many(STATE_TOPICS, wait=2), live), "at": int(time.time())})
+            return self._send(200, {**overall(srv.cache.many(STATE_TOPICS, wait=2), live), "at": int(time.time())},
+                              cookie=self._token())
         elif path == "/api/history" and arg("range") in RANGES:
             return self._send(200, srv.sampler.history.series(arg("range")))
         elif path.startswith("/api/topic/") and path[11:] in TTL:
@@ -492,20 +668,36 @@ class Server(ThreadingHTTPServer):
             super().handle_error(_request, _client)
 
 
-def make_server(port, gate, cache, sampler, web):
+def make_server(port, gate, cache, sampler, web, login, sessions):
     srv = Server(("127.0.0.1", port), Handler)
     srv.gate, srv.cache, srv.sampler, srv.web = gate, cache, sampler, web
+    srv.login, srv.sessions = login, sessions
     return srv
 
 
+def command(what, folder="", which=""):
+    """for the menu: hash (password on stdin) | sessions <folder> | kick <folder> <id or all>"""
+    if what == "hash":
+        print(hash_password(sys.stdin.readline().rstrip("\n")))
+    elif what == "sessions":
+        for r in Sessions(folder).list():
+            print(r["id"], r["at"], r["used"], r["device"], r["ip"], sep="\t")
+    elif what == "kick":
+        Sessions(folder).kick(which)
+
+
 def main():
+    if len(sys.argv) > 1:
+        return command(*sys.argv[1:])
     e = os.environ
+    state = e.get("STATE_DIRECTORY", "/var/lib/server-manager-web")
     gate = Gate(e["WB_OWNER"], f"{e['WB_HOST']}:{e['WB_PORT']}")
-    sampler = Sampler(History(e.get("STATE_DIRECTORY", "/var/lib/server-manager-web")))
+    sampler = Sampler(History(state))
     threading.Thread(target=sampler.run, daemon=True).start()
     cache = TopicCache(SocketReader(e.get("WB_SOCKET", "/run/server-manager-web-read.sock")))
     web = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
-    make_server(int(e["WB_LOCAL_PORT"]), gate, cache, sampler, web).serve_forever()
+    make_server(int(e["WB_LOCAL_PORT"]), gate, cache, sampler, web,
+                Login(e.get("WB_LOGIN", ""), e.get("WB_PASS", "")), Sessions(os.path.join(state, "sessions"))).serve_forever()
 
 
 if __name__ == "__main__":

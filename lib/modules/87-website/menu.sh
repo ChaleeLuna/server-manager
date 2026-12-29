@@ -6,7 +6,7 @@
 wb_address_page() {
     {
         echo "Open this on a device that is logged in to Tailscale as"
-        echo "$WB_OWNER:"
+        echo "$WB_OWNER, then log in as $WB_LOGIN:"
         echo
         echo "  $(wb_url)"
         echo
@@ -18,6 +18,7 @@ wb_address_page() {
 wb_status_text() {
     echo "Address    : $(wb_url)"
     echo "Opens for  : $WB_OWNER"
+    echo "Log in     : $(wb_has_login && echo "$WB_LOGIN, $(wb_sessions list | grep -c .) device(s) logged in" || echo "NOT SET - see User name and password")"
     echo "Page       : $(systemctl is-active "$WB_UNIT.service" 2>/dev/null)"
     echo "Reader     : $(systemctl is-active "$WB_READ.socket" 2>/dev/null)"
     echo "Answers    : $(WB_WAIT=1 wb_healthy && echo yes || echo "NO - try Restart")"
@@ -39,12 +40,42 @@ wb_account() {
     wb_restart
 }
 
+wb_change_login() {
+    wb_load; wb_ask_login || return
+    wb_save; wb_restart; wb_sessions kick all
+    log "website: user name and password changed"
+    ui_msg "User name and password" "Saved. Every device has to log in again."
+}
+
+wb_sessions_menu() {
+    local t="Logged in devices" rows c id at used dev ip items
+    while :; do
+        rows=$(wb_sessions list)
+        [[ -n $rows ]] || { ui_msg "$t" "No device is logged in."; return; }
+        items=()
+        while IFS=$'\t' read -r id at used dev ip; do
+            items+=("$id" "$dev${ip:+  $ip}  used $(date -d "@$used" '+%d %b %H:%M'), since $(date -d "@$at" '+%d %b %Y')")
+        done <<<"$rows"
+        c=$(UI_NOTAGS=1 ui_menu "$t" "They stay logged in until you log them out here
+or change the password. Choose one to log it out." "${items[@]}" all "Log out ALL devices") || return
+        if [[ $c == all ]]; then ui_yesno "$t" "Log out all devices?" || continue
+        else ui_yesno "$t" "Log out this device?
+
+$(awk -F'\t' -v i="$c" '$1 == i {print $4 "  " $5}' <<<"$rows")" || continue; fi
+        wb_sessions kick "$c"
+        log "website: logged out $([[ $c == all ]] && echo "all devices" || echo "one device")"
+    done
+}
+
 website_menu() {
     local c del
     while :; do
         if wb_enabled && wb_load; then
             c=$(UI_NOTAGS=1 ui_menu "Website" "ON  $(wb_url)
-Opens only for $WB_OWNER" \
+Opens only for $WB_OWNER$(wb_has_login || echo "
+NO PASSWORD SET - it shows nothing until you set one")" \
+                sessions "Logged in devices - see them, log one out" \
+                login   "User name and password - change them" \
                 address "Address - show it again" \
                 status  "Status - is it running, last messages" \
                 account "Allowed account - who may open it" \
@@ -61,6 +92,8 @@ A private page about this server for your phone, through Tailscale" \
             on)      wb_on ;;
             address) wb_address_page ;;
             status)  wb_status_text | ui_text "Website status" ;;
+            sessions) wb_sessions_menu ;;
+            login)   wb_change_login ;;
             account) wb_account ;;
             restart) wb_restart
                      if wb_healthy; then ui_msg "Website" "The website is running."
@@ -81,9 +114,15 @@ WHAT IT IS
   It only shows. Nothing on it can change the server.
 
 WHO CAN OPEN IT
-  Only the Tailscale account you chose. There is no password:
-  Tailscale tells the page who is asking. It is not on the internet.
-  Other people on your tailnet get "forbidden".
+  Two things are needed: the Tailscale account you chose, and the
+  user name and password. It is not on the internet. Other people on
+  your tailnet get "forbidden" and never see the log in page.
+  After 5 wrong passwords each new try has to wait, up to 15 minutes.
+
+STAYING LOGGED IN
+  A device stays logged in, also after a restart or an update, until
+  you log it out in Website > Logged in devices or change the password.
+  Browsers forget a page that is not opened for 400 days.
 
 SECRETS
   Values from .env, database passwords, tokens and the backup key are
@@ -99,5 +138,6 @@ IT DOES NOT OPEN
   1. Is Tailscale connected on your phone?
   2. Is it the right account?   Website > Allowed account
   3. Website > Status, then Restart
+  Forgot the password?          Website > User name and password
 HELP
 }

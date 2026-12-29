@@ -33,6 +33,9 @@ setup_env() {
     ui_info()  { :; }
     ui_yesno() { printf 'YESNO %s\n%s\n' "$1" "$2" >>"$T/ui.log"; [[ $(_answer) == yes ]]; }
     ui_input() { printf 'INPUT %s\n%s\n' "$1" "$2" >>"$T/ui.log"; local a; a=$(_answer); [[ $a == "<cancel>" ]] && return 1; [[ -z $a ]] && a=${3:-}; printf '%s' "$a"; }
+    ui_password() { printf 'PASSWORD %s\n' "$2" >>"$T/ui.log"; local a; a=$(head -n1 "$T/passwords" 2>/dev/null); [[ -f $T/passwords ]] && sed -i 1d "$T/passwords"; printf '%s' "${a:-correct horse}"; }
+    ui_menu()  { shift 2; printf '%s\n' "$@" >>"$T/menu.log"; local a; a=$(_answer); [[ -n $a ]] && printf '%s' "$a"; }
+    runuser()  { echo "runuser $*" >>"$T/all.log"; shift 3; "$@"; }
     _answer()  { [[ -f $T/answers ]] || printf '%s\n' "${ANSWERS:-}" >"$T/answers"
                  local a; a=$(head -n1 "$T/answers"); sed -i 1d "$T/answers"; printf '%s' "$a"; }
     run_visible() { shift; "$@"; }
@@ -258,7 +261,7 @@ _ready_server() {
         esac
     }
     ss() { [[ $* == *:19001* && -n ${BUSY:-} ]] && echo LISTEN; return 0; }
-    _curl_reply() { printf '%s' "${CURL:-200}"; }
+    _curl_reply() { printf '%s' "${CURL:-401}"; }
     _systemctl_reply() { [[ $1 == is-enabled ]] && { [[ -f $T/units/server-manager-web.service ]]; return; }; return 0; }
     getent() { [[ $1 == passwd && $2 == server-manager-web ]] && { [[ -f $T/user ]]; return; }; command getent "$@"; }
     _useradd_reply() { touch "$T/user"; }
@@ -288,7 +291,7 @@ test_turn_on_failures_leave_nothing() {
     _ready_server
     local w
     for w in health serve port; do
-        rm -f "$T/answers"; : >"$T/ui.log"; ANSWERS=yes CURL=200 TS_RC=0 TS_SERVE=""
+        rm -f "$T/answers"; : >"$T/ui.log"; ANSWERS=yes CURL=401 TS_RC=0 TS_SERVE=""
         case $w in health) CURL=000 ;; serve) TS_RC=1 ;; port) TS_SERVE='{"TCP":{"9001":{"HTTPS":true}}}' ;; esac
         assert_false "$w" wb_on
         assert_eq "" "$(ls "$T/units")" "$w: no units left"
@@ -345,10 +348,59 @@ test_nothing_to_do_when_off() {
     _ready_server; wb_after_update; wb_before_rollback "$T/old"
     assert_not_contains "$(cat "$T/systemctl.log")" "restart" "off stays off"
 }
+_session() { python3 -c 'import sys; sys.path.insert(0, "/src/lib/modules/87-website"); import server as s; s.Sessions(sys.argv[1]).make(sys.argv[2], "100.1.1.1")' "$WB_HISTORY/sessions" "$1"; }
+test_password_is_kept_as_a_hash() {
+    _ready_server; ANSWERS=$'yes\nchalee'; wb_on
+    local c; c=$(cat "$CONF_DIR/web.conf")
+    assert_contains "$c" "WB_LOGIN=chalee" "user name"
+    assert_contains "$c" "WB_PASS=scrypt:" "hash"
+    assert_not_contains "$c$(cat "$LOG_FILE" "$T/all.log" "$T/ui.log")" "correct horse" "the password is nowhere"
+    wb_load; assert_true "read back" wb_has_login
+}
+test_password_rules() {
+    _ready_server; ANSWERS=$'bad name\nok.name'; printf 'short\nlong enough 1\nother one 22\nlong enough 1\nlong enough 1\n' >"$T/passwords"
+    assert_true "in the end" wb_ask_login
+    assert_eq ok.name "$WB_LOGIN" "name"
+    local u; u=$(cat "$T/ui.log")
+    assert_contains "$u" "letters, numbers" "bad name"; assert_contains "$u" "8 to 200" "short"; assert_contains "$u" "not the same" "typo"
+}
+test_no_password_no_website() {
+    _ready_server; ANSWERS=yes; ui_password() { return 1; }
+    assert_false "cancelled" wb_on; assert_eq "" "$(ls "$T/units")" "nothing made"
+}
+test_change_login_logs_everyone_out() {
+    _ready_server; ANSWERS=yes; wb_on; _session iPhone; local old; old=$(grep WB_PASS "$CONF_DIR/web.conf")
+    : >"$T/systemctl.log"; wb_change_login
+    assert_eq "" "$(wb_sessions list)" "logged out"
+    assert_false "new hash" grep -qxF "$old" "$CONF_DIR/web.conf"
+    assert_contains "$(cat "$T/systemctl.log")" "restart" "takes effect"
+}
+test_log_out_one_device() {
+    _ready_server; ANSWERS=yes; wb_on; _session iPhone; _session Mac
+    local id; id=$(wb_sessions list | awk -F'\t' '$4 == "iPhone" {print $1}')
+    printf '%s\nno\n%s\nyes\n\n' "$id" "$id" >"$T/answers"; wb_sessions_menu
+    assert_contains "$(cat "$T/menu.log")" "iPhone  100.1.1.1  used " "shows the device"
+    assert_eq Mac "$(wb_sessions list | cut -f4)" "only that one"
+    printf 'all\nyes\n' >"$T/answers"; wb_sessions_menu
+    assert_eq "" "$(wb_sessions list)" "all"
+    assert_contains "$(tail -2 "$T/ui.log")" "No device" "says so"
+    assert_contains "$(cat "$T/all.log")" "runuser -u server-manager-web" "not as root"
+}
+test_turn_off_logs_everyone_out() {
+    _ready_server; ANSWERS=yes; wb_on; _session iPhone; wb_off
+    assert_false "sessions gone" test -e "$WB_HISTORY/sessions"
+}
+test_update_from_a_version_without_a_password() {
+    _ready_server; ANSWERS=yes; wb_on; sed -i '/WB_LOGIN\|WB_PASS/d' "$CONF_DIR/web.conf"; : >"$T/ui.log"
+    VERSION=9.0.0; wb_after_update
+    assert_contains "$(cat "$T/ui.log")" "Website > User name and password" "says what to do"
+}
 test_rollback_to_a_version_without_it() {
     _ready_server; ANSWERS=yes; wb_on
-    mkdir -p "$T/old/lib/modules/87-website"; wb_before_rollback "$T/old"; assert_true "kept when it has the website" wb_enabled
-    wb_before_rollback "$T/older"; assert_false "off" wb_enabled
+    mkdir -p "$T/old/lib/modules/87-website"; cp "$BASE_DIR/lib/modules/87-website/config.sh" "$T/old/lib/modules/87-website/"
+    wb_before_rollback "$T/old"; assert_true "kept when it has the password too" wb_enabled
+    echo WB_PORT >"$T/old/lib/modules/87-website/config.sh"; wb_before_rollback "$T/old"; assert_false "off: it would open without a password" wb_enabled
+    rm "$T/answers"; wb_on; wb_before_rollback "$T/older"; assert_false "off" wb_enabled
     assert_contains "$(tail -5 "$T/ui.log")" "website" "says so"
 }
 test_restore_todo_names_the_website() {

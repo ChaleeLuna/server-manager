@@ -161,3 +161,12 @@ drawing (own SVG, no library), exact pastel values within the contrast rule.
 3. Menu, systemd units, Tailscale, update and restore.
 4. Page: Dashboard and Live Status, then Apps, Security, More.
 5. Browser check, README and help, then try on the real server.
+
+## Added after v1.9.0: user name and password
+- On top of the Tailscale account, not instead of it. Required: without one set, the page shows nothing but where to set it.
+- Set in **Website > User name and password**. `web.conf` keeps the name and a salted scrypt hash. A change logs out every device.
+- Sessions have no end date. One file per device in `/var/lib/server-manager-web/sessions`, named after the hash of its token; the time of the file is when it was last used. **Website > Logged in devices** deletes the file, which logs the device out at its next question (2 seconds on an open page).
+- The cookie is `__Host-`, Secure, HttpOnly, SameSite=Strict. Browsers keep a cookie 400 days at most, so every visit starts that again.
+- POST only to `/api/login` and `/api/logout`, only from the page's own address (apps on this server share its name, with another port).
+- 5 wrong tries, then a wait of 30 seconds that doubles up to 15 minutes.
+- Going back to a version without this turns the website off, as it would open without a password.

@@ -116,22 +116,52 @@ _wb_port_user() {
     tailscale serve status --json 2>/dev/null | jq -e --arg p "$1" '.TCP[$p]' >/dev/null 2>&1 && echo "another program"
 }
 
-# wb_healthy  - waits until the page answers the owner (this shell is root, like tailscaled)
+# wb_healthy  - waits until the page answers the owner (this shell is root, like tailscaled).
+# 401 = it knows the account and asks for the password, which is as far as this can go
 wb_healthy() {
     local i code
     for (( i = 0; i < ${WB_WAIT:-15}; i++ )); do
         code=$(curl -s -o /dev/null --noproxy '*' -m 5 -w '%{http_code}' -H "Host: $WB_HOST:$WB_PORT" \
                -H "Tailscale-User-Login: $WB_OWNER" "http://127.0.0.1:$WB_LOCAL_PORT/api/live" 2>/dev/null)
-        [[ $code == 200 ]] && return 0
+        [[ $code == 401 ]] && return 0
         sleep 1
     done
     return 1
+}
+
+# wb_sessions list | kick <id or all>  - the logged in devices. Runs as the page's own user:
+# that user can write in the folder, so root should not follow what is in there.
+wb_sessions() {
+    getent passwd "$WB_USER" >/dev/null 2>&1 || return 0
+    local a=(sessions "$WB_HISTORY/sessions"); [[ $1 == kick ]] && a=(kick "$WB_HISTORY/sessions" "$2")
+    ( cd / && runuser -u "$WB_USER" -- /usr/bin/python3 -I -B - "${a[@]}" ) <"$BASE_DIR/lib/modules/87-website/server.py" 2>/dev/null
+}
+
+# wb_ask_login  - asks for the user name and password, sets WB_LOGIN and WB_PASS
+wb_ask_login() {
+    local t="User name and password" u p1 p2
+    while :; do
+        u=$(ui_input "$t" "User name for the website:" "${WB_LOGIN:-admin}") || return 1
+        wb_valid_login "$u" && break
+        ui_msg "$t" "Use letters, numbers and . _ @ - (at most 40)."
+    done
+    while :; do
+        p1=$(ui_password "$t" "Password for $u (8 characters or more):") || return 1
+        (( ${#p1} >= 8 && ${#p1} <= 200 )) || { ui_msg "$t" "The password needs 8 to 200 characters."; continue; }
+        p2=$(ui_password "$t" "The same password again:") || return 1
+        [[ $p1 == "$p2" ]] && break
+        ui_msg "$t" "The two passwords are not the same."
+    done
+    p1=$(printf '%s\n' "$p1" | /usr/bin/python3 -I -B "$BASE_DIR/lib/modules/87-website/server.py" hash 2>/dev/null)
+    [[ $p1 == scrypt:* ]] || { ui_msg "$t" "The password could not be saved."; return 1; }
+    WB_LOGIN=$u WB_PASS=$p1
 }
 
 # removes everything turning on made, except the history. ${x:?} stops instead of
 # deleting the wrong thing when a name is empty.
 _wb_remove() {
     systemctl disable --now "$WB_UNIT.service" "$WB_READ.socket" >/dev/null 2>&1
+    wb_sessions kick all
     rm -f -- "${WB_UNIT_DIR:?}/${WB_UNIT:?}.service" "${WB_UNIT_DIR:?}/${WB_READ:?}.socket" "${WB_UNIT_DIR:?}/${WB_READ:?}@.service"
     systemctl daemon-reload >/dev/null 2>&1
     rm -f -- "${WB_CONF:?}" "${WB_SOCKET:?}" "${STATE_DIR:?}/website-version"
@@ -164,10 +194,12 @@ connected to it yet. First: Deploy > Tailscale > Install, then Log in."; return 
     ui_yesno "$t" "Turn on the website?
 
 Address  : $(wb_url)
-Opens for: $WB_OWNER, and nobody else
+Opens for: $WB_OWNER, and nobody else,
+           after logging in with a user name and password
 
 It only shows things. It cannot change the server, and passwords,
 tokens and .env values are hidden." || return 1
+    wb_has_login || wb_ask_login || return 1             # already there after a restore
 
     WB_LOCAL_PORT=$(dp_free_port 19001)
     getent passwd "$WB_USER" >/dev/null 2>&1 ||
@@ -206,13 +238,17 @@ wb_after_update() {
     wb_enabled && wb_load || return 0
     _wb_units_write && wb_restart && log "website: restarted for v$VERSION"
     echo "$VERSION" >"$STATE_DIR/website-version"
+    wb_has_login || ui_msg "Website" "The website now asks for a user name and password, and shows nothing
+until you set them: Website > User name and password."
 }
 
-# wb_before_rollback <folder of that version>  - a version without the website cannot run it
+# wb_before_rollback <folder of that version>  - a version without the website
+# cannot run it, and one without the password would open without asking
 wb_before_rollback() {
-    [[ -d $1/lib/modules/87-website ]] && return 0
+    grep -qs WB_PASS "$1/lib/modules/87-website/config.sh" && return 0
     wb_enabled || return 0
     wb_off
-    ui_msg "Website" "That version has no website, so the website was turned off.
+    ui_msg "Website" "That version has no website, or one without a password, so the website
+was turned off.
 Its history is kept. After the next update: Website > Turn on."
 }
