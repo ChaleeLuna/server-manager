@@ -1,5 +1,5 @@
 """Tests for the website's web process. Runs as root in the test container."""
-import json, os, socket, subprocess, sys, tempfile, threading, time, unittest
+import re, json, os, socket, subprocess, sys, tempfile, threading, time, unittest
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
 
@@ -280,6 +280,14 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(self.ask(p)[0].status, 200, p)
         for p in ("/server.py", "/../server.py", "/%2e%2e/server.py", "//etc/passwd", "/api", "/api/topic/", "/api/topic/passwd", "/api/topic/log", "/x"):
             self.assertEqual(self.ask(p)[0].status, 404, p)
+
+    def test_real_page_is_complete(self):
+        web = os.path.join(os.path.dirname(os.path.abspath(s.__file__)), "web")
+        self.assertEqual({f[0] for f in s.FILES.values()}, set(os.listdir(web)))
+        for f in ("index.html", "manifest.webmanifest"):
+            with open(os.path.join(web, f), encoding="utf-8") as h:
+                for ref in re.findall(r'(?:src|href)"?[=:] ?"(/?[^"#]+)"', h.read()):
+                    self.assertIn("/" + ref.lstrip("/"), s.FILES, f)
 
     def test_api(self):
         r, b = self.ask("/api/topic/docker")

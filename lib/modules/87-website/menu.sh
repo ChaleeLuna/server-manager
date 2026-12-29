@@ -11,7 +11,7 @@ wb_address_page() {
         echo "  $(wb_url)"
         echo
         if command -v qrencode >/dev/null; then qrencode -t UTF8 "$(wb_url)"; echo; fi
-        echo "On a phone: Share > Add to Home Screen makes it an app."
+        echo "On a phone, Add to Home Screen in the browser makes it an app."
     } | ui_text "Website"
 }
 

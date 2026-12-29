@@ -46,6 +46,7 @@ get() { curl -s -m 30 -H 'Host: box.tail1.ts.net:9001' "http://127.0.0.1:9001$1"
 CMD=wb_on sm >/tmp/on.log 2>&1; check "turn on" grep -q 'https://box.tail1.ts.net:9001' /tmp/on.log
 systemctl is-active -q server-manager-web.service || { cat /tmp/on.log; journalctl -u server-manager-web -n 20 --no-pager; exit 1; }
 sleep 3
+for f in / /app.css /app.js /icon.svg /icon-180.png /manifest.webmanifest; do curl -sf -o /dev/null -H 'Host: box.tail1.ts.net:9001' "http://127.0.0.1:9001$f" && ok "page $f" || no "page $f"; done
 has() { jq -e "$2" <<<"$(get "$1")" >/dev/null; }
 check "live numbers" has /api/live '.cpu >= 0 and .ram_total > 0'
 check "sshd settings are read" has /api/topic/security '.data.ssh.passwords | test("yes|no")'
