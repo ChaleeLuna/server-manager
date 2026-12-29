@@ -50,6 +50,14 @@ _al_ct_restarts() {
     echo $(( n - first ))
 }
 
+# al_ct_down <state> <restart policy> <name> <oom killed> <exit code>  - 0 when it should
+# run and does not: a crash, not stopped on purpose (the website uses the same rule)
+al_ct_down() {
+    [[ $1 == exited || $1 == dead ]] && [[ $2 == always || $2 == unless-stopped || $2 == on-failure ]] &&
+        ! docker_stopped_on_purpose "$3" &&
+        { [[ $4 == true ]] || [[ $5 != 0 && $5 != 143 && $5 != 137 ]]; }
+}
+
 al_containers_check() {
     _dk_have_cmd || return 0                        # no Docker here: nothing to watch
     docker_ready || { _al_ct_docker_down; return 0; }
@@ -85,9 +93,7 @@ al_containers_check() {
         fi
         [[ $health == unhealthy ]] &&
             alert_problem "ct-health-$n" "Container $n is unhealthy (its healthcheck fails). See: Docker > Containers."
-        if [[ $st == exited || $st == dead ]] && [[ $policy == always || $policy == unless-stopped || $policy == on-failure ]] &&
-           ! docker_stopped_on_purpose "$n" &&
-           { [[ $oom == true ]] || [[ $code != 0 && $code != 143 && $code != 137 ]]; }; then
+        if al_ct_down "$st" "$policy" "$n" "$oom" "$code"; then
             alert_problem "ct-down-$n" "Container $n is down (exit $code$([[ $oom == true ]] && echo ", out of memory")). See: Docker > Containers."
         fi
     done <<<"$out"

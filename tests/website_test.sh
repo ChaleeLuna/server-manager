@@ -78,4 +78,146 @@ test_dp_mask_longest_value_first() {
     assert_eq "a=*** b=***" "$(echo 'a=envsecret123 b=envsecret1' | dp_mask shop)" "no tail left"
 }
 
+# ---- the reader ----------------------------------------------------------------------------
+ask() { printf '%s\n' "$1" | wb_read; }
+j() { jq -r "$2" <<<"$1"; }
+
+_full_server() {
+    _secrets
+    ufw_installed() { return 0; }; ufw_active() { return 0; }
+    f2b_installed() { return 0; }; f2b_running() { return 0; }
+    f2b_jails() { echo sshd; }; f2b_banned() { printf '1.2.3.4\n5.6.7.8\n'; }
+    listening_ports() { printf 'tcp 22 public sshd\ntcp 5432 local docker-proxy\n'; }
+    _systemctl_reply() {
+        case "$*" in
+            *--state=failed*)  echo "bad.service loaded failed failed A bad one" ;;
+            *list-units*)      printf 'ssh.service loaded active running OpenBSD Secure Shell server\nbad.service loaded failed failed A bad one\n' ;;
+            is-enabled*alerts*) return 0 ;;
+            is-enabled*)       return 1 ;;
+        esac
+    }
+    _docker_reply() {
+        case "$*" in
+            "ps -aq"|"ps -a -q") echo 1 ;;
+            "ps -a --format {{.Names}}|{{.Ports}}") printf 'sm-shop-frontend-1|127.0.0.1:18000->8080/tcp\nsm-shop-api-1|\nserver-manager-postgres|127.0.0.1:5432->5432/tcp\nold|\n' ;;
+            "ps -a --format {{.Names}}") printf 'sm-shop-frontend-1\nold\n' ;;
+            "ps --format"*) echo 'open1|0.0.0.0:9999->80/tcp' ;;
+            stats*) echo 'sm-shop-frontend-1|1.50%|20MiB / 1GiB' ;;
+            inspect*Restarting*) printf '%s\n' \
+                "/sm-shop-frontend-1|running|false|0|false|healthy|unless-stopped|sm-shop|frontend|nginx:1" \
+                "/sm-shop-api-1|${API:-running|false|0}|false||unless-stopped|sm-shop|backend|shop:1" \
+                "/server-manager-postgres|running|false|0|false|healthy|unless-stopped|postgres|postgres|postgres:17" \
+                "/old|exited|false|1|false||no|||busybox" ;;
+            inspect*Health*) echo healthy ;;
+            inspect*project*) echo sm-shop ;;
+            "system df"*) echo 'Images|5|3|1.2GB|300MB (25%)' ;;
+            "exec -i"*) printf 'shop|8000000|3\n' ;;
+            logs*) printf '2026-12-29T01:00:00Z first\n2026-12-29T01:00:01Z key envsecret123\n' ;;
+        esac
+    }
+    _journalctl_reply() { printf 'l1 one\nl2 \033[31m<script>alert(1)</script>\033[0m\nl3 bad \xff byte\n'; }
+    touch "$DB_COMPOSE"
+    printf '2026-12-27 10:00:00\tshop\tabc1111\tFAILED\tboom envsecret123\n2026-12-28 10:00:00\tshop\tabc1234\tOK\thttps://x.ts.net:8443\n' >"$DP_HISTORY"
+    mkdir -p "$T/srv/shop/releases/r-abc1234"; DP_SRV=$T/srv; ln -s r-abc1234 "$T/srv/shop/current"
+    echo "2026-12-28 03:30 OK 1 database(s), 2M, Drive: OK" >"$STATE_DIR/db-last-backup"
+    printf '1798500000 1798500000\nDisk / is 95%% full\n' >"$AL_STATE/active/disk-_"
+    echo 1798510000 >"$AL_STATE/last_run"
+    pending_updates_table() { printf 'openssl\t3.0\t3.1\tsecurity\nvim\t9.0\t9.1\t-\n'; }
+    selfupdate_latest_version() { echo 9.9.9; }
+}
+
+test_every_topic_is_json_on_a_full_server() {
+    _full_server
+    local t o
+    for t in "${WB_TOPICS[@]}"; do
+        o=$(ask "$t")
+        assert_eq true "$(j "$o" .ok 2>&1)" "$t: $o"
+        for s in envsecret dbPassw0rd superPassw0rd cfTokenValue 12345678:AAA; do assert_not_contains "$o" "$s" "$t"; done
+    done
+}
+test_every_topic_is_json_on_an_empty_server() {
+    local t
+    _dk_have_cmd() { return 1; }
+    has_systemd() { return 1; }
+    for t in "${WB_TOPICS[@]}"; do assert_eq true "$(ask "$t" | jq -r .ok)" "$t"; done
+    assert_eq none "$(ask docker | jq -r .data.state)" "no docker"
+    assert_eq none "$(ask databases | jq -r .data.state)" "no database"
+}
+test_topics_with_docker_stopped() {
+    _full_server
+    docker_state() { echo stopped; }
+    assert_eq stopped "$(ask docker | jq -r .data.state)" "docker"
+    assert_eq "stopped unknown" "$(ask apps | jq -r '.data | "\(.docker) \(.apps[0].state)"')" "apps"
+    assert_eq stopped "$(ask databases | jq -r .data.state)" "databases"
+}
+test_reader_refuses_everything_else() {
+    _full_server
+    local l
+    for l in "" "x" "../etc/passwd" "System" "system " "system;id" "log" "log " "log svc:ssh;id" 'log $(id)' \
+             "log svc:nosuch" "log ../../etc/shadow" "log web:/etc/shadow" "log ct:--help" "log svc:*" "$(printf 'a%.0s' {1..5000})"; do
+        assert_eq '{"ok":false,"error":"unknown"}' "$(ask "$l")" "refuses [${l:0:30}]"
+    done
+    assert_eq '{"ok":false,"error":"unknown"}' "$(wb_read </dev/null)" "no line at all"
+    printf 'nope\nsystem\n' | wb_read >"$T/two"; assert_eq 1 "$(wc -l <"$T/two" | tr -d ' ')" "one line only"
+}
+test_topic_that_fails_says_so() {
+    wb_t_ports() { echo '{"half'; return 0; }
+    assert_eq '{"ok":false,"error":"failed"}' "$(ask ports 2>/dev/null)" "broken output"
+}
+test_services_ports_procs() {
+    _full_server
+    local o
+    o=$(ask services); assert_eq "bad ssh" "$(j "$o" '"\(.data.failed[0]) \(.data.running[0].name)"')" "services"
+    assert_eq "OpenBSD Secure Shell server" "$(j "$o" '.data.running[0].desc')" "description"
+    o=$(ask ports); assert_eq "22 public true" "$(j "$o" '.data | "\(.items[0].port) \(.items[0].scope) \(.firewall)"')" "ports"
+    ps() { printf '1 root 0.5 1.2 2048 python3\n'; }
+    o=$(ask procs); assert_eq "python3 0.5 2048" "$(j "$o" '.data.cpu[0] | "\(.name) \(.cpu) \(.rss_kb)"')" "procs"
+}
+test_docker_and_apps_state() {
+    _full_server
+    local o
+    o=$(ask docker)
+    assert_eq "running healthy 1.50% 20MiB Deploy: shop false" "$(j "$o" '.data.containers[] | select(.name == "sm-shop-frontend-1") | "\(.state) \(.health) \(.cpu) \(.mem) \(.owner) \(.down)"')" "container"
+    assert_eq "open1 0.0.0.0:9999" "$(j "$o" '.data.open_ports[0] | "\(.container) \(.port | split(" ")[0])"')" "open port"
+    o=$(ask apps)
+    assert_eq "shop up abc1234 OK" "$(j "$o" '.data.apps[0] | "\(.name) \(.state) \(.sha) \(.last_result)"')" "app up"
+    API="exited|false|1"; assert_eq down "$(ask apps | jq -r '.data.apps[0].state')" "crashed part"
+    assert_eq true "$(ask docker | jq -r '.data.containers[] | select(.name == "sm-shop-api-1") | .down')" "crashed container"
+    docker_mark_stopped sm-shop-api-1
+    assert_eq false "$(ask docker | jq -r '.data.containers[] | select(.name == "sm-shop-api-1") | .down')" "stopped on purpose"
+}
+test_backups_alerts_updates_disks() {
+    _full_server
+    local o
+    o=$(ask backups); assert_eq "2026-12-28 03:30 OK" "$(j "$o" '.data.db | "\(.last_at) \(.last_result)"')" "db backup"
+    o=$(ask alerts); assert_eq "1 Disk / is 95% full 1798500000 90" "$(j "$o" '.data | "\(.active | length) \(.active[0].text) \(.active[0].since) \(.disk_pct)"')" "alerts"
+    o=$(ask updates); assert_eq "2 1 9.9.9" "$(j "$o" '.data | "\(.pending) \(.security) \(.latest)"')" "updates"
+    printf '%s / 100 1000\n' "$(date +%F)" >"$STATE_DIR/disk-history"
+    o=$(ask disks); assert_eq "number number" "$(j "$o" '.data.items[0] | "\(.used | type) \(.size | type)"')" "disk"
+    assert_eq 100 "$(j "$o" '.data.history[0].used')" "history"
+}
+test_database_sizes() {
+    _full_server
+    assert_eq "healthy shop 8000000 3" "$(ask databases | jq -r '.data | "\(.state) \(.items[0].name) \(.items[0].bytes) \(.items[0].conns)"')" "databases"
+}
+test_log_list_and_reading() {
+    _full_server
+    echo "deployed with envsecret123" >"$STATE_DIR/deploy-shop.log"
+    local o ids; ids=$(ask logs | jq -r '.data[].id')
+    for o in errors system kernel boot logins firewall updates tool svc:ssh ct:old app:shop; do assert_contains " $(xargs <<<"$ids") " " $o " "list"; done
+    o=$(ask "log svc:ssh")
+    assert_eq "true l3" "$(j "$o" '"\(.data.newest_first) \(.data.lines[0][0:2])"')" "newest first"
+    assert_eq "l2 <script>alert(1)</script>" "$(j "$o" '.data.lines[1]')" "hostile text is only text, no colours"
+    assert_contains "$(cat "$T/journalctl.log")" "-u ssh" "asks for the unit"
+    assert_eq "deployed with ***" "$(ask "log app:shop" | jq -r '.data.lines[0]')" "deploy log masked"
+    assert_eq "2026-12-29T01:00:01Z key ***" "$(ask "log ct:old" | jq -r '.data.lines[0]')" "container log masked"
+    for o in errors system kernel boot logins firewall updates tool; do assert_eq true "$(ask "log $o" | jq -r .ok)" "$o"; done
+}
+test_security_topic() {
+    _full_server
+    local o; o=$(ask security)
+    assert_eq "true true sshd 2" "$(j "$o" '.data | "\(.firewall.active) \(.fail2ban.running) \(.fail2ban.jails[0].name) \(.fail2ban.jails[0].banned | length)"')" "security"
+    assert_true "has the check list" test "$(j "$o" '.data.items | length')" -gt 3
+}
+
 run_tests "${1:-}"

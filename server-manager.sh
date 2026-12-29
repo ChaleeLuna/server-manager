@@ -23,6 +23,7 @@
 #    ./server-manager.sh --server-backup back up this server (used by the systemd timer)
 #    ./server-manager.sh --deploy <app>  deploy an app (used by its GitHub runner)
 #    ./server-manager.sh --restore-test  weekly restore test (started by the alerts check)
+#    ./server-manager.sh --web-read      answers one question of the website (JSON, only reads)
 #  Requires: Linux, bash 4+, root (re-runs itself with sudo when needed)
 # =============================================================================
 
@@ -51,7 +52,7 @@ fi
 source "$LIB_DIR/core.sh"
 # shellcheck source=lib/ui.sh
 source "$LIB_DIR/ui.sh"
-case ${1:-} in --alerts-run|--db-backup|--server-backup|--deploy|--restore-test|--restore-test-work) true ;; *) false ;; esac && SERVER_MANAGER_UI=plain   # background job: no screen
+case ${1:-} in --alerts-run|--db-backup|--server-backup|--deploy|--restore-test|--restore-test-work|--web-read) true ;; *) false ;; esac && SERVER_MANAGER_UI=plain   # background job: no screen
 core_init || exit 1
 
 shopt -s nullglob
@@ -87,6 +88,10 @@ if [[ ${1:-} == --restore-test-work ]]; then
 fi
 if [[ ${1:-} == --deploy ]]; then
     dp_deploy_cli "${2:-}"
+    exit $?
+fi
+if [[ ${1:-} == --web-read ]]; then
+    wb_read
     exit $?
 fi
 
