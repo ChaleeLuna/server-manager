@@ -51,7 +51,9 @@ WHAT TO PUT IN ANOTHER REPO
     app's port on 127.0.0.1 itself. Docker ports skip the
     firewall.
   - Secrets go in the app's .env on this server, never in the
-    repo: Apps > Edit app, item Edit .env.
+    repo: Deploy > Apps, item Edit .env. A change counts from the
+    next deploy on.
+  - Is it running? Apps > List apps.
 
 GITHUB RUNNER
   Each app has its own runner (GitHub gives runners per repo).

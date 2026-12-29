@@ -1047,4 +1047,76 @@ test_menu_calls_it_deploy_again() {
     assert_eq "" "$(grep -rn "Deploy now" /src/lib)" "old name is gone"
 }
 
+# --- list apps, .env variables ------------------------------------------------------------
+_env() { mkdir -p "$DP_APPS_DIR/shop"; F=$DP_APPS_DIR/shop/.env; printf '%s\n' "$@" >"$F"; chmod 600 "$F"; }
+_cat() { tr '\n' '|' <"$F"; }
+test_env_list_hides_values() {
+    _env '# note' 'A=1' 'export B="two words" # c' '' "C='x#y'" 'EMPTY=' 'not a line' 'A=12345678' 'KEY="-----BEGIN' 'MID=inside' 'END-----"' 'D=v # c'
+    assert_eq "A 8 characters|B 9 characters|C 3 characters|EMPTY empty|KEY several lines|D 1 character|" "$(dp_env_list "$F" | tr '\t\n' ' |')" "names only"
+    assert_eq "two words" "$(dp_env_get "$F" B)" "get"; assert_eq 12345678 "$(dp_env_get "$F" A)" "the last one counts"
+    assert_false "several lines" dp_env_get "$F" KEY
+    assert_eq "" "$(dp_env_list "$T/none")" "no file"
+}
+test_env_set_keeps_the_rest() {
+    _env '# note' 'A=1' 'B=2' '' 'A=3'
+    assert_true set dp_env_set "$F" A new; assert_eq "# note|B=2||A=new|" "$(_cat)" "in its place, once"
+    dp_env_set "$F" C 'last'; assert_eq "# note|B=2||A=new|C=last|" "$(_cat)" "new at the end"
+    assert_eq 600 "$(stat -c %a "$F")" "private"; assert_eq ".env" "$(ls -A "$DP_APPS_DIR/shop")" "nothing left beside it"
+    dp_env_del "$F" B; assert_eq "# note||A=new|C=last|" "$(_cat)" "deleted"
+    _env 'K="a' 'B=not a variable' 'c"' 'Z=1'; dp_env_set "$F" K short; assert_eq "K=short|Z=1|" "$(_cat)" "several lines replaced whole"
+    dp_env_del "$F" K; dp_env_del "$F" Z; assert_eq "" "$(_cat)" "empty at the end"
+    printf 'A=1' >"$F"; dp_env_set "$F" B 2; assert_eq "A=1|B=2|" "$(_cat)" "last line without an end"
+}
+test_env_values_survive() {
+    _env ''; local v
+    for v in 'plain-1.2/x' 'with space' 'pa$$word' 'a#b' 'x #y' '#start' "it's" 'say "hi"' 'back\slash' '&amp;' 'ก ข' 'a=b=c' '*' '\1\n' ''; do
+        assert_true "set $v" dp_env_set "$F" V "$v"; assert_eq "$v" "$(dp_env_get "$F" V)" "same: $v"
+    done
+    for v in "it's \$5" "a'b\\c" "'\""; do assert_false "refused $v" dp_env_set "$F" V "$v"; done
+    assert_eq "" "$(dp_env_get "$F" V)" "a refused value changes nothing"
+    for v in '' 1A 'A B' 'A=B' 'A-B' $'A\nB'; do assert_false "name $v" dp_env_set "$F" "$v" x; done
+}
+test_env_menu() {
+    _mkapp shop none "" 3000; _env 'A=1' 'OLD=x'; mkdir -p "$DP_SRV/shop/releases/r1"; cp "$F" "$DP_SRV/shop/releases/r1/.env"
+    APP_NAME=shop dp_set_current "$DP_SRV/shop/releases/r1"; dp_deploy() { echo "deploy $1" >>"$T/calls"; }
+    ANSWERS=$'add\nbad name\nA\nNEW\n  s3cret value  \nv:A\nchange\n2\nv:OLD\ndelete\nyes\n\nyes'
+    dp_env_menu shop
+    assert_eq "A=2|NEW='s3cret value'|" "$(_cat)" "all three"
+    assert_eq "deploy shop" "$(cat "$T/calls")" "offered once"
+    local u; u=$(cat "$T/ui.log" "$LOG_FILE")
+    assert_contains "$u" "letters, digits" "bad name"; assert_contains "$u" "already there" "same name"; assert_contains "$u" "still runs with the old values" "waiting"
+    assert_not_contains "$u" "s3cret" "no value in the log"
+}
+test_env_menu_without_change_or_deploy() {
+    _mkapp shop none "" 3000; _env 'A=1'; dp_deploy() { echo x >>"$T/calls"; }
+    ANSWERS=$'v:A\nchange\n<cancel>\n'; dp_env_menu shop; assert_not_contains "$(cat "$T/ui.log")" "Saved" "nothing changed"
+    rm "$T/answers"; ANSWERS=$'v:A\nchange\n2\n'; dp_env_menu shop
+    assert_contains "$(cat "$T/ui.log")" "first deploy of shop" "never deployed"; assert_false "no deploy" test -e "$T/calls"
+}
+_two_apps() {
+    _mkapp shop private "" 3000; _mkapp blog none "" 3000; mkdir -p "$DP_SRV/shop/releases/20261229-100000-abcdef1"
+    APP_NAME=shop dp_set_current "$DP_SRV/shop/releases/20261229-100000-abcdef1"
+    printf '2026-12-29 10:00:00\tshop\tabcdef1\tFAILED\tno answer on port 18000/\n' >"$DP_HISTORY"
+    docker_state() { echo "${DS:-ready}"; }
+    _docker_reply() { case $1 in ps) echo c1 ;; inspect) echo "/sm-shop-web-1|${CT:-running|false|0|false|healthy}|always|sm-shop|web|img" ;; esac; }
+    ui_menu() { shift; printf '%s\n' "$@" >>"$T/menu.log"; local a; a=$(_answer); [[ -n $a ]] && printf '%s' "$a"; }
+}
+test_list_apps_shows_state() {
+    _two_apps; ANSWERS=$'shop\n@again\n'; dp_list_menu
+    local m; m=$(cat "$T/menu.log")
+    assert_contains "$m" "2 app(s), 1 online. Choose" "count"
+    assert_contains "$m" "shop             online        private · 2026-12-29 10:00 FAILED" "online"
+    assert_contains "$m" "blog             not deployed  none" "new"
+    local u; u=$(cat "$T/ui.log")
+    assert_contains "$u" "TEXT App: shop" "details"; assert_contains "$u" "no answer on port" "why the last deploy failed"
+    assert_contains "$u" "web            running, healthy" "containers"; assert_contains "$u" "Version    : abcdef1" "version"
+}
+test_list_apps_problems() {
+    _two_apps; CT='exited|false|1|false|' ANSWERS=""; dp_list_menu
+    assert_contains "$(cat "$T/menu.log")" "0 online, 1 with a PROBLEM" "down"
+    CT='exited|false|137|true|'; assert_contains "$(dp_status_text shop)" "exited (code 137, out of memory)" "why"
+    DS=stopped; assert_contains "$(dp_status_text shop)" "Docker is not running" "docker stopped"
+}
+test_list_apps_empty() { dp_list_menu; assert_contains "$(cat "$T/ui.log")" "no app yet" "says so"; }
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

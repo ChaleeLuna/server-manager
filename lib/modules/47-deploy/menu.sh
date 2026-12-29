@@ -16,7 +16,7 @@ dp_menu() {
     while :; do
         c=$(UI_NOTAGS=1 ui_menu "Deploy" "$(dp_menu_header)
 Push to GitHub -> the app's runner here -> --deploy -> online + Telegram" \
-            apps     "Apps - add, edit, remove web apps" \
+            apps     "Apps - list, add, edit, .env, remove" \
             now      "Deploy again - after changing .env or settings, or to retry" \
             rollback "Rollback - go back to an earlier version of an app" \
             logs     "Logs - deploy history, last deploy output, app logs" \
@@ -66,13 +66,17 @@ dp_apps_menu() {
     local c a
     while :; do
         c=$(UI_NOTAGS=1 ui_menu "Apps" "$(dp_list_apps | grep -c .) app(s)" \
+            list   "List apps - is each one online, last deploy, details" \
             create "Create app - new GitHub repo, database, first deploy, online" \
             add    "Add app - a GitHub repo that already exists" \
-            edit   "Edit app - branch, mode, address, .env, runner" \
+            env    "Edit .env - add, change or delete variables of an app" \
+            edit   "Edit app - branch, mode, address, database, runner" \
             remove "Remove app - stop it and delete its settings") || return
         case $c in
+            list)   dp_list_menu ;;
             create) dp_create_app ;;
             add)    dp_add_menu ;;
+            env)    a=$(dp_pick_app "Edit .env") && dp_env_menu "$a" ;;
             edit)   a=$(dp_pick_app "Edit app") && dp_edit_app "$a" ;;
             remove) a=$(dp_pick_app "Remove app") && dp_remove_app "$a" ;;
         esac

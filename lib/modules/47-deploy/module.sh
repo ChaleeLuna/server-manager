@@ -7,7 +7,8 @@
 #  online.sh     online / offline, URL                 release.sh  releases, build, health
 #  deploy.sh     deploy, rollback, lock, Telegram      runner.sh   GitHub runner, sudo rule
 #  github.sh     GitHub API for Create app            create.sh    Create app
-#  apps.sh       add / edit / remove apps              menu.sh     menus     help.sh help
+#  apps.sh       add / edit / remove apps              status.sh   list, state of an app
+#  env.sh        variables in .env                     menu.sh     menus     help.sh help
 # =============================================================================
 source_module_files "$(dirname "${BASH_SOURCE[0]}")"
 register_module "Deploy" "web apps from GitHub: Cloudflare or Tailscale" dp_menu

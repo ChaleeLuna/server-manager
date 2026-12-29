@@ -98,13 +98,6 @@ wb_t_procs() {
 }
 
 # ---- Docker, apps, databases ---------------------------------------------------------------
-# _wb_containers  - name state restarting exit oom health policy project service image, "|" between
-_wb_containers() {
-    local ids; ids=$(docker ps -aq 2>/dev/null); [[ -n $ids ]] || return 0
-    # shellcheck disable=SC2086
-    docker inspect -f '{{.Name}}|{{.State.Status}}|{{.State.Restarting}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.HostConfig.RestartPolicy.Name}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.Config.Image}}' $ids 2>/dev/null | sed 's#^/##; s/<no value>//g'
-}
-
 wb_t_docker() {
     local st list="" n s re code oom health pol proj _svc img ports cpu mem open="[]" down
     st=$(docker_state)
@@ -119,40 +112,19 @@ wb_t_docker() {
                 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$s" "$health" "$cpu" "${mem%% /*}" \
                     "$(_dk_host_ports "$(awk -F'|' -v n="$n" '$1 == n {print $2; exit}' <<<"$ports")")" "$(dk_owner "$n" "$proj")" "$img" "$down" \
                     "$(docker_stopped_on_purpose "$n" && echo 1)"
-            done < <(_wb_containers) | _wb_rows name state health cpu mem ports owner image down:b on_purpose:b)
+            done < <(dp_containers) | _wb_rows name state health cpu mem ports owner image down:b on_purpose:b)
         open=$(dk_open_ports | _wb_rows container port)
     fi
     jq -n --arg state "$st" --argjson containers "${list:-[]}" --argjson open_ports "${open:-[]}" '$ARGS.named | .containers |= sort_by(.state != "running", .name)'
 }
 
-# _wb_app_state <docker state> <containers>  - for the loaded app:
-# up | starting | unhealthy | down | stopped | new | unknown
-_wb_app_state() {
-    [[ $1 == ready || $1 == nocompose ]] || { echo unknown; return; }
-    [[ -n $(dp_current) ]] || { echo new; return; }
-    local n s re code oom health pol proj svc _img main="" bad="" st=up
-    while IFS='|' read -r n s re code oom health pol proj svc _img; do
-        [[ $proj == "sm-$APP_NAME" ]] || continue
-        if [[ -z $APP_SERVICE || $svc == "$APP_SERVICE" ]]; then
-            if [[ $s == running ]]; then main=up
-            elif [[ -z $main ]]; then docker_stopped_on_purpose "$n" && main=stopped; fi
-        fi
-        { [[ $re == true ]] || al_ct_down "$s" "$pol" "$n" "$oom" "$code"; } && bad=1
-        [[ $health == unhealthy ]] && st=unhealthy
-        [[ $health == starting && $st == up ]] && st=starting
-    done <<<"$2"
-    if [[ $main == stopped ]]; then echo stopped
-    elif [[ -n $bad || -z $main ]]; then echo down
-    else echo "$st"; fi
-}
-
 wb_t_apps() {
     local st cts a apps hist
-    st=$(docker_state); cts=$(_wb_containers)
+    st=$(docker_state); cts=$(dp_containers)
     apps=$(for a in $(dp_list_apps); do
                ( dp_app_load "$a" || exit
                  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$a" "$APP_MODE" "$(dp_url)" "$APP_REPO" "$APP_BRANCH" \
-                     "$(_wb_app_state "$st" "$cts")" "$(dp_rel_sha "$(dp_current)")" \
+                     "$(dp_app_state "$st" "$cts")" "$(dp_rel_sha "$(dp_current)")" \
                      "$(awk -F'\t' -v a="$a" '$2 == a {l = $1 "\t" $4} END {print l}' "$DP_HISTORY" 2>/dev/null)" )
            done | _wb_rows name mode url repo branch state sha last_at last_result)
     hist=$(tail -n 50 "$DP_HISTORY" 2>/dev/null | wb_mask | _wb_rows at app sha result text)

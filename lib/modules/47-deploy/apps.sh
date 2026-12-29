@@ -194,7 +194,7 @@ runner: $(dp_runner_state "$app")" \
             service  "Service and port - now: $APP_SERVICE:$APP_PORT" \
             mode     "Mode and hostname - public, private or none" \
             health   "Health path - now: $APP_HEALTH_PATH" \
-            env      "Edit .env - app secrets, kept on this server" \
+            env      "Edit .env - app settings and secrets, kept on this server" \
             db       "Database - ${APP_DB:-none}; make one and add DATABASE_URL" \
             runner   "Runner - install, reinstall or remove the runner" \
             workflow "Show workflow - the file to put in the repo") || return 0
@@ -221,7 +221,7 @@ runner: $(dp_runner_state "$app")" \
             health)
                 v=$(_dp_ask "Health path" "Path the health check opens, e.g. / or /health" "$APP_HEALTH_PATH" dp_valid_path "Start with / and use plain URL characters.") || continue
                 APP_HEALTH_PATH=$v; dp_app_save ;;
-            env)      dp_edit_env "$app"; _dp_after_change ;;
+            env)      dp_env_menu "$app" ;;
             db)
                 if [[ -n $APP_DB ]]; then ui_msg "Database" "$app already uses database $APP_DB."; continue; fi
                 _dp_link_db && dp_app_save && _dp_after_change ;;
