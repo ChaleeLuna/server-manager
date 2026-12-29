@@ -96,13 +96,10 @@ dp_free_port() {
 
 dp_db_name() { printf '%s' "${1//-/_}"; }
 
-# dp_mask <app>  - stdin -> stdout, each .env value of 6+ characters becomes ***
-dp_mask() {
-    local env; env="$(dp_app_dir "$1")/.env"
-    [[ -f $env ]] || { cat; return; }
-    local aw=(awk)                                   # mawk reads ahead unless told not to
-    awk -W version </dev/null 2>/dev/null | grep -qi mawk && aw=(awk -W interactive)
-    "${aw[@]}" 'NR == FNR {
+# dp_env_values <env file>  - the values of 6+ characters in it, one per line
+dp_env_values() {
+    [[ -f $1 ]] || return 0
+    awk '{
             sub(/\r$/, ""); if ($0 ~ /^[ \t]*(#|$)/) next
             sub(/^[ \t]*export[ \t]+/, "")
             i = index($0, "="); if (!i) next
@@ -113,14 +110,32 @@ dp_mask() {
             } else {                                       # unquoted: drop " # comment", trim
                 sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
             }
-            if (length(v) >= 6) vals[++n] = v
-            next }
+            if (length(v) >= 6) print v }' "$1"
+}
+
+# mask_values <values file>  - stdin -> stdout, each line of the file that is found in the
+# text becomes ***; the longest first, so no end of a longer value is left over
+mask_values() {
+    local aw=(awk)                                   # mawk reads ahead unless told not to
+    awk -W version </dev/null 2>/dev/null | grep -qi mawk && aw=(awk -W interactive)
+    "${aw[@]}" 'part == 1 { if (length($0)) vals[++n] = $0; next }
+         !sorted { sorted = 1
+           for (a = 2; a <= n; a++) { v = vals[a]
+               for (b = a - 1; b > 0 && length(vals[b]) < length(v); b--) vals[b + 1] = vals[b]
+               vals[b + 1] = v } }
          { line = $0
            for (k = 1; k <= n; k++) {
                out = ""
                while ((p = index(line, vals[k])) > 0) { out = out substr(line, 1, p - 1) "***"; line = substr(line, p + length(vals[k])) }
                line = out line }
-           print line; fflush() }' "$env" -
+           print line; fflush() }' part=1 "$1" part=2 -
+}
+
+# dp_mask <app>  - stdin -> stdout, each .env value of 6+ characters becomes ***
+dp_mask() {
+    local env; env="$(dp_app_dir "$1")/.env"
+    [[ -f $env ]] || { cat; return; }
+    mask_values <(dp_env_values "$env")
 }
 
 _dp_have() { command -v "$1" >/dev/null 2>&1; }
