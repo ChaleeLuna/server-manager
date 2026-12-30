@@ -143,4 +143,24 @@ test_website_accounts() {
     assert_eq "a@example.com||b@example.com||...|Type it myself|@a@example.com" "$(_menu 1)" "people only"
 }
 
+# a command that goes on writing after the line that is looked for, as the real ones do
+_long() { printf '%s\n' "$@"; sleep 0.1; seq 30000; }
+test_checks_read_long_output_to_the_end() {
+    set -o pipefail                        # as server-manager.sh does
+    pkg_mgr() { echo apt; }; dpkg() { :; }; ufw_installed() { return 0; }
+    apt-config() { _long 'APT::Periodic::Unattended-Upgrade "1";'; }; assert_true "updates on" autoupd_enabled
+    ufw() { _long 'Status: active'; }; assert_true "firewall on" ufw_active
+    systemctl() { [[ $1 != list-unit-files ]] || _long 'chrony.service enabled'; }; run_visible() { echo install >>"$T/calls"; }
+    opt_mark() { :; }; timedatectl() { :; }; ui_msg() { :; }
+    opt_fix_time >/dev/null 2>&1; assert_false "time sync is there: not installed again" test -e "$T/calls"
+}
+test_autoupd_values() {
+    pkg_mgr() { echo apt; }; dpkg() { :; }; local U='APT::Periodic::Unattended-Upgrade'
+    apt-config() { printf '%s\n' "$OUT"; }
+    OUT="$U \"7\";" assert_true "every 7 days" autoupd_enabled
+    OUT="$U \"0\";" assert_false "0" autoupd_enabled
+    OUT='APT::Periodic "";' assert_false "not set" autoupd_enabled
+    OUT="$U \"1\";"$'\nAPT::Periodic::Enable "0";' assert_false "all of apt's timers are off" autoupd_enabled
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

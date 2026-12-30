@@ -125,14 +125,14 @@ English is recommended on servers: error messages are easier to search." \
         [[ $c =~ ^[A-Za-z_]+(\.[A-Za-z0-9-]+)?(@[a-z]+)?$ ]] || { ui_msg "Locale" "Invalid name."; return; }
     fi
     local norm; norm=$(sed 's/UTF-8/utf8/' <<<"$c")
-    if ! locale -a 2>/dev/null | grep -qix "$norm\|$c"; then
+    if ! grep -qix "$norm\|$c" <<<"$(locale -a 2>/dev/null)"; then
         ui_info "Locale" "Installing $c ..."
         case $(pkg_mgr) in
             apt) command -v locale-gen >/dev/null || run_visible "Installing locales" env DEBIAN_FRONTEND=noninteractive apt-get install -y locales
                  run locale-gen "$c" >/dev/null || return ;;
             dnf) run_visible "Installing language pack" dnf install -y "glibc-langpack-${c%%_*}" ;;
         esac
-        locale -a 2>/dev/null | grep -qix "$norm\|$c" || { ui_msg "Locale" "$c could not be installed."; return; }
+        grep -qix "$norm\|$c" <<<"$(locale -a 2>/dev/null)" || { ui_msg "Locale" "$c could not be installed."; return; }
     fi
     if command -v update-locale >/dev/null; then run update-locale "LANG=$c" || return
     else run localectl set-locale "LANG=$c" || return; fi
