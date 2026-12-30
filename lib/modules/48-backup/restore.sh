@@ -162,7 +162,7 @@ _sb_safe_admin() {
         [[ $deny == *" $name "* ]] && continue
         [[ -s $SB_ROOT$home/.ssh/authorized_keys ]] || continue
         id -nG "$name" 2>/dev/null | tr ' ' '\n' | grep -qxE 'sudo|admin|wheel' && return 0
-        [[ -f $SB_ROOT/etc/sudoers.d/server-manager-$name ]] && return 0
+        sudo_file_admin "$SB_ROOT$(sudoers_file "$name")" && return 0
     done < <(getent passwd)
     return 1
 }

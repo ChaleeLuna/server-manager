@@ -18,7 +18,7 @@ sec_mark() { level_mark "$1"; }
 sec_empty_pw_users() { getent shadow | awk -F: '$2 == "" {print $1}'; }
 sec_nopasswd_users() {
     grep -rhE '^[[:space:]]*[^#%[:space:]@][^[:space:]]*[[:space:]].*NOPASSWD' /etc/sudoers /etc/sudoers.d 2>/dev/null \
-        | grep -v '^[[:space:]]*Defaults' | awk '{print $1}' | sort -u
+        | grep -v '^[[:space:]]*Defaults' | grep -vE "$DEPLOY_RULE_RE" | awk '{print $1}' | sort -u
 }
 sec_danger_list() { # -> "docker: a,b; lxd: c"
     local g m out=()

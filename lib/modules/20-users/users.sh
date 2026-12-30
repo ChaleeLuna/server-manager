@@ -89,6 +89,7 @@ user_info() {
             printf "  User name   : %s\n  UID / GID   : %s / %s\n  Full name   : %s\n  Home folder : %s\n  Login shell : %s\n", $1, $3, $4, $5, $6, $7 }'
         echo "  Status      : $(user_flags "$u")"
         echo "  Admin(sudo) : $(is_sudo "$u" && echo yes || echo no)"
+        is_deploy_user "$u" && echo "  Can deploy  : $(du_apps "$u" | paste -sd, | sed 's/,/, /g')"
         echo "  SSH login   : $(is_ssh_denied "$u" && echo BLOCKED || echo allowed)"
         echo "  SSH keys    : $(count_ssh_keys "$u")"
         echo "  Processes   : $(pgrep -u "$u" 2>/dev/null | wc -l) running"
@@ -122,6 +123,14 @@ user_info() {
 DANGER_GROUPS_RE='^(sudo|wheel|admin|docker|lxd|incus|disk|shadow)$'
 
 user_add() {
+    local c
+    c=$(UI_NOTAGS=1 ui_menu "Add user" "What is the account for?" \
+        person "A person - terminal, password, the rights you choose" \
+        deploy "Deploy only - just the apps you tick (best for deploys, CI)") || return
+    if [[ $c == deploy ]]; then user_add_deploy; else user_add_person; fi
+}
+
+user_add_person() {
     local u name groups=() items=() g gid sel sudo_mode="" danger=()
     while :; do
         u=$(ui_input "Add user (1/4)" "Login name for the new user.
@@ -236,12 +245,13 @@ Backup saved in /root/server-manager-backup/")"
 }
 
 user_edit_menu() {
-    local u c v cur
+    local u c v cur extra
     u=$(pick_user "Edit user") || return
     while :; do
         user_exists "$u" || return
+        extra=(); is_deploy_user "$u" && extra=(apps "Deploy apps - which apps this account may deploy")
         c=$(UI_NOTAGS=1 ui_menu "Edit: $u" "Name: $(getent passwd "$u" | cut -d: -f5)   Status: $(user_flags "$u")
-Groups: $(id -nG "$u")" \
+Groups: $(id -nG "$u")" "${extra[@]}" \
             reset   "Reset password - a new one is made and shown once" \
             passwd  "Set password - type it myself" \
             name    "Full name - change the name / note" \
@@ -254,6 +264,7 @@ Groups: $(id -nG "$u")" \
             age     "Password max age - force a change every N days" \
             force   "Force change - new password at the next login") || return
         case $c in
+            apps)   user_deploy_apps "$u" ;;
             reset)  ui_yesno "Reset password" "Generate a new password for '$u'? The old one stops working." && user_reset_password "$u" ;;
             passwd) v=$(ask_new_password "$u") && set_password "$u" "$v" && ui_msg "Password" "Password changed for '$u'." ;;
             name)   cur=$(getent passwd "$u" | cut -d: -f5)

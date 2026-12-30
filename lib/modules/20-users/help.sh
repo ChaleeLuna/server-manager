@@ -65,6 +65,17 @@ NEW USERS
   login. The password is never saved anywhere - copy it from the
   summary. Lost it? Edit user > Reset password makes a new one.
 
+DEPLOY ONLY USERS
+  Add user > Deploy only makes an account for a developer or a CI
+  system that deploys apps and does nothing else:
+    ssh deploy@<server> <app>
+  It logs in with an SSH key only. There is no terminal, file copy
+  or port forwarding, and sudo allows only the deploy of the apps you
+  tick. It deploys the code that was pushed last. A push to GitHub
+  still deploys without any account.
+  After restoring a server: Edit user > Deploy apps sets it up again.
+  Never add such an account to the docker group: that is root.
+
 SSH KEYS
   A key pair = private key (stays on the owner's computer) + public
   key (the .pub line you paste here). Logging in with a key is much
