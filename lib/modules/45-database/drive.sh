@@ -26,44 +26,90 @@ Install it now with the official script (https://rclone.org/install.sh)?" || ret
 # the JSON that "rclone authorize drive" prints
 db_drive_token_ok() { [[ $1 =~ ^\{.*\"access_token\".*\"refresh_token\".*\}$ ]]; }
 
+db_drive_id_ok()     { [[ $1 =~ ^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$ ]]; }
+db_drive_secret_ok() { [[ $1 =~ ^[A-Za-z0-9_-]{10,100}$ ]]; }
+
+# db_drive_why  - what rclone printed (stdin) -> one line that says what to do
+db_drive_why() {
+    local e; e=$(cat)
+    case $e in
+        *invalid_grant*)       echo "the Google login has ended - use Connect Google Drive again" ;;
+        *unauthorized_client*|*invalid_client*|*deleted_client*)
+                               echo "the client ID or secret does not belong to this token - use Connect Google Drive again" ;;
+        *storageQuotaExceeded*) echo "Google Drive is full" ;;
+        *ateLimitExceeded*|*"Quota exceeded"*|*rate_limit*) echo "Google allows no more requests right now (use your own client ID)" ;;
+        *accessNotConfigured*|*"has not been used in project"*) echo "the Google Drive API is off in your Google Cloud project" ;;
+        *) echo "Google Drive does not answer" ;;
+    esac
+}
+
 db_drive_connect() {
     db_drive_install || return 1
-    ui_msg "Connect Google Drive" "This server has no web browser, so Google is asked from your own computer:
+    local t="Connect Google Drive" id="" secret="" tok cmd='rclone authorize "drive"' err
+    if ui_yesno "$t" "Do you have your own Google client ID? (recommended)
+
+Without one, rclone's shared ID is used. All rclone users share its limits,
+so Google often refuses it. How to make your own (free):
+  https://rclone.org/drive/#making-your-own-client-id
+Publish the app there (In production). While it is in Testing, Google
+ends the login after 7 days."; then
+        while :; do
+            id=$(ui_input "$t" "Client ID (ends with .apps.googleusercontent.com):" "$(sed -n 's/^client_id = //p' "$DB_RCLONE_CONF" 2>/dev/null)") || return 1
+            id=$(tr -d '[:space:]' <<<"$id"); db_drive_id_ok "$id" && break
+            ui_msg "$t" "That is not a client ID. It looks like 1234-abc.apps.googleusercontent.com"
+        done
+        while :; do
+            secret=$(ui_password "$t" "Client secret:") || return 1
+            secret=$(tr -d '[:space:]' <<<"$secret"); db_drive_secret_ok "$secret" && break
+            ui_msg "$t" "That is not a client secret (it often starts with GOCSPX-)."
+        done
+        cmd="rclone authorize \"drive\" \"$id\" \"YOUR-CLIENT-SECRET\""
+    fi
+    ui_msg "$t" "This server has no web browser, so Google is asked from your own computer:
 
   1. Install rclone on your computer:  https://rclone.org/downloads/
-  2. Run:   rclone authorize \"drive\"
+  2. Run:
+$cmd
   3. A browser opens - log in to Google and allow access.
   4. rclone prints a line that starts with {\"access_token\": ...
-     Copy that whole line (from { to }) and paste it in the next box."
-    local tok
-    tok=$(ui_input "Connect Google Drive" "Paste the token line ({\"access_token\": ... }):") || return 1
-    tok=$(tr -d '\r\n' <<<"$tok")
+     Copy that whole line (from { to }) and paste it in the next box.
+     Do not send it to anyone: it opens your Google Drive."
+    tok=$(ui_input "$t" "Paste the token line ({\"access_token\": ... }):") || return 1
+    tok=$(tr -d '\r\n' <<<"$tok"); tok=${tok%"${tok##*[![:space:]]}"}
     if ! db_drive_token_ok "$tok"; then
         ui_msg "Google Drive" "That is not the token line. It starts with {\"access_token\" and ends with }."
         return 1
     fi
+    # A new token works for an hour with any client ID. Marked as expired, rclone has to renew
+    # it during the test, so a login that would end in an hour is refused now.
+    tok=$(sed -E 's/,[[:space:]]*"(expiry|expires_in)"[[:space:]]*:[[:space:]]*("[^"]*"|[0-9]+)//g; s/\}$/,"expiry":"2000-01-01T00:00:00Z"}/' <<<"$tok")
     mkdir -p "$CONF_DIR"
     local new="$DB_RCLONE_CONF.new"          # tested first: a bad token never replaces a working one
-    ( umask 077; printf '[gdrive]\ntype = drive\nscope = drive\ntoken = %s\n' "$tok" >"$new" )
+    ( umask 077; { printf '[gdrive]\ntype = drive\nscope = drive\n'
+                   [[ -z $id ]] || printf 'client_id = %s\nclient_secret = %s\n' "$id" "$secret"
+                   printf 'token = %s\n' "$tok"; } >"$new" )
     chmod 600 "$new"
     ui_info "Google Drive" "Testing the connection..."
-    if rclone --config "$new" lsd gdrive: >/dev/null 2>&1; then
+    if err=$(rclone --config "$new" lsd gdrive: 2>&1 >/dev/null); then
         mv -f "$new" "$DB_RCLONE_CONF"
         log "database: Google Drive connected"
-        ui_msg "Google Drive" "Connected. Backups will be copied to:  $DB_DRIVE_DIR"
+        ui_msg "Google Drive" "Connected, and renewing the login works. Backups will be copied to:  $DB_DRIVE_DIR"
         return 0
     fi
     rm -f "$new"
-    log "FAIL database: Google Drive test"
-    ui_msg "Google Drive" "Google Drive did not answer with this token. Run rclone authorize \"drive\" again and paste the new line.$(db_drive_ready && echo "
-The connection that worked before is kept.")"
+    err=$(db_drive_why <<<"$err")
+    log "FAIL database: Google Drive test: $err"
+    ui_msg "Google Drive" "Not connected: $err.
+If you made the token with your own client ID, enter that same ID and secret here.$(db_drive_ready && echo "
+The connection from before is kept.")"
     return 1
 }
 
 db_drive_test() {
+    local err
     db_drive_ready || { ui_msg "Google Drive" "Not connected yet. Use: Connect Google Drive."; return 1; }
-    if db_rclone lsd gdrive: >/dev/null 2>&1; then ui_msg "Google Drive" "Google Drive answers. Folder: $DB_DRIVE_DIR"
-    else ui_msg "Google Drive" "Google Drive does not answer. Connect it again."; return 1; fi
+    if err=$(db_rclone lsd gdrive: 2>&1 >/dev/null); then ui_msg "Google Drive" "Google Drive answers. Folder: $DB_DRIVE_DIR"
+    else ui_msg "Google Drive" "It does not work: $(db_drive_why <<<"$err")."; return 1; fi
 }
 
 db_drive_disconnect() { rm -f "$DB_RCLONE_CONF"; log "database: Google Drive disconnected"; }
@@ -99,12 +145,12 @@ db_drive_index() {
 
 # db_drive_upload <file...>  - copies, then checks each file is there with the same size
 db_drive_upload() {
-    local f name to want got
+    local f name to want got err
     DB_DRIVE_ERROR=""
     for f in "$@"; do
         name=${f##*/} to="gdrive:$DB_DRIVE_DIR/$(db_drive_path "${f##*/}")"
-        if ! db_rclone copyto "$f" "$to" >/dev/null 2>&1; then
-            DB_DRIVE_ERROR="could not copy $name"; log "FAIL database: drive copy $name"; return 1
+        if ! err=$(db_rclone copyto "$f" "$to" 2>&1 >/dev/null); then
+            DB_DRIVE_ERROR="could not copy $name: $(db_drive_why <<<"$err")"; log "FAIL database: drive copy: $DB_DRIVE_ERROR"; return 1
         fi
         want=$(stat -c %s "$f")
         got=$(db_rclone lsf --format sp "$to" 2>/dev/null | head -n1 | cut -d';' -f1)
