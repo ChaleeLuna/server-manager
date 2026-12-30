@@ -5,7 +5,8 @@
 # =============================================================================
 
 DP_APPS_DIR="$CONF_DIR/apps"                    # <app>/app.conf, .env, compose.server.yml
-DP_SRV=/srv/apps                                # <app>/releases/<stamp>-<sha7>, <app>/current
+DP_SRV_NEW=/opt/apps DP_SRV_OLD=/srv/apps       # <app>/releases/<stamp>-<sha7>, <app>/current
+DP_SRV=$(in_opt "$DP_SRV_NEW" "$DP_SRV_OLD")
 DP_RUNNER_DIR=/opt/actions-runner               # <app>/ = one GitHub runner per app
 DP_RUNNER_USER=gh-runner
 DP_RUNNER_HOME=/var/lib/gh-runner

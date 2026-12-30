@@ -21,6 +21,7 @@ update_menu() {
             auto     "Automatic updates - install security fixes daily, on / off" \
             tool     "$(tool_menu_label)" \
             "${back[@]}" \
+            folders  "Folders - keep the tool, apps and database in /opt" \
             help     "Help - how to update safely") || return
         case $c in
             check)    update_check ;;
@@ -30,6 +31,7 @@ Services may restart for a moment. Config files you changed are kept." && opt_ru
             auto)     update_auto_menu ;;
             tool)     tool_update ;;
             rollback) tool_rollback ;;
+            folders)  layout_menu ;;
             help)     update_help ;;
         esac
     done
@@ -63,6 +65,18 @@ UPDATE THIS TOOL
   Settings in /etc/server-manager and /var/lib/server-manager are
   kept. The previous version stays next to the tool's folder
   (<folder>.prev): "Go back to the previous version" restores it.
+
+FOLDERS
+  A new server has everything of this tool in /opt:
+    /opt/server-manager   this tool
+    /opt/postgresql       the PostgreSQL data
+    /opt/apps             the releases of your apps
+    /opt/actions-runner   the GitHub runners
+  An older server is moved with Updates > Folders, one part at a
+  time. The old place becomes a link, so nothing that names it breaks:
+  do not delete those links.
+  Settings and passwords stay in /etc/server-manager, backups in
+  /var/backups/server-manager, history in /var/lib/server-manager.
 EOF
 }
 

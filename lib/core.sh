@@ -7,6 +7,7 @@ APP="server-manager"
 VERSION="1.14.0"
 LOG_FILE="/var/log/server-manager.log"
 STATE_DIR="/var/lib/server-manager"
+TOOL_OLD_DIRS="$STATE_DIR/old-tool-dirs"   # where the tool was before Updates > Folders
 CONF_DIR="/etc/server-manager"     # settings (alerts, telegram) - root only
 SHOW_SYSTEM=0                      # 1 = also list system users / groups
 ADMIN="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
@@ -58,6 +59,13 @@ $*
 
 $out"
     return 1
+}
+
+# --- folders ---------------------------------------------------------------------
+# in_opt <new> <old>  - the folder to use: the old one while it still holds something and was
+# not moved (Updates > Folders leaves a link there), else the new one
+in_opt() {
+    if [[ -d $2 && ! -L $2 && -n $(find "$2" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null) ]]; then echo "$2"; else echo "$1"; fi
 }
 
 # --- small helpers -------------------------------------------------------------

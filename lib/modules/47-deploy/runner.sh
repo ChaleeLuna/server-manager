@@ -14,7 +14,13 @@ dp_runner_user_ensure() {
         log "deploy: created user $DP_RUNNER_USER"
 }
 
-dp_sudoers_text() { printf '%s ALL=(root) NOPASSWD: %s/server-manager.sh --deploy *\n' "$DP_RUNNER_USER" "$(dp_base_dir)"; }
+# this folder, and the ones the tool was moved from: workflows on GitHub may still name those
+dp_sudoers_text() {
+    local d
+    { dp_base_dir; echo; cat "$TOOL_OLD_DIRS" 2>/dev/null; } | awk 'NF && !seen[$0]++' | while IFS= read -r d; do
+        printf '%s ALL=(root) NOPASSWD: %s/server-manager.sh --deploy *\n' "$DP_RUNNER_USER" "$d"
+    done
+}
 
 # dp_sudoers_install  - checked with visudo before it is put in place
 dp_sudoers_install() {
