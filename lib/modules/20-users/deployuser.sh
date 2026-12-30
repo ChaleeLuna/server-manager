@@ -116,3 +116,53 @@ user_deploy_apps() { # user  - change which apps
     # shellcheck disable=SC2086
     sudo_write "$u" "$(du_rule $apps)" && ui_msg "Deploy apps" "'$u' can now deploy: ${apps//$'\n'/, }"
 }
+
+# du_lose_text <user>  - what the account has now and will lose
+du_lose_text() {
+    local u=$1 g own; own=$(id -gn "$u")
+    g=$(id -nG "$u" | tr ' ' '\n' | grep -vxE "$own|$DEPLOY_GROUP" | paste -sd, | sed 's/,/, /g')
+    echo "  Password  : turned off (SSH keys stay: $(count_ssh_keys "$u"))"
+    echo "  Shell     : $(getent passwd "$u" | cut -d: -f7) - no terminal any more"
+    echo "  Groups    : ${g:-none}"
+    echo "  sudo      : $(is_sudo "$u" && echo "yes, removed" || echo none)"
+    echo "  Cron jobs : $(crontab -l -u "$u" 2>/dev/null | grep -cvE '^[[:space:]]*(#|$)') (saved in /root/server-manager-backup, then removed)"
+    echo "  Running   : $(pgrep -u "$u" 2>/dev/null | wc -l) program(s), stopped"
+}
+
+# user_make_deploy <user>  - an existing account becomes deploy only
+user_make_deploy() {
+    local u=$1 apps own j other bk=/root/server-manager-backup
+    guard "$u" || return 1
+    is_banned "$u" && { ui_msg "Make deploy only" "'$u' is banned. Unban it first."; return 1; }
+    own=$(id -gn "$u")
+    [[ ! $own =~ $DANGER_GROUPS_RE ]] || { ui_msg "Make deploy only" "The primary group of '$u' is $own, which gives it root's power.
+Change it first: Edit user > Primary group."; return 1; }
+    apps=$(du_pick_apps "$u") || return 1
+    ui_yesno "Make deploy only" "Turn '$u' into an account that can only deploy ${apps//$'\n'/, }?
+
+It loses:
+$(du_lose_text "$u")
+
+Its home folder and files are kept." || return 1
+
+    du_setup || return 1
+    # first what gives power, then the new rule: a failure half way leaves less, never more
+    rm -f "$(sudoers_file "$u")"
+    run usermod -s "$DU_COMMAND" -G "$DEPLOY_GROUP" -p '*' "$u" || return 1
+    if crontab -l -u "$u" >/dev/null 2>&1; then
+        mkdir -p "$bk" && chmod 700 "$bk" && crontab -l -u "$u" >"$bk/crontab-$u-$(date +%Y%m%d-%H%M%S)" && run crontab -r -u "$u"
+    fi
+    if command -v atq >/dev/null; then for j in $(atq 2>/dev/null | awk -v u="$u" '$NF == u {print $1}'); do run atrm "$j"; done; fi
+    command -v loginctl >/dev/null && loginctl disable-linger "$u" >/dev/null 2>&1
+    pkill -KILL -u "$u" 2>/dev/null
+    # shellcheck disable=SC2086
+    sudo_write "$u" "$(du_rule $apps)" || return 1
+    log "users: $u is deploy only now: ${apps//$'\n'/ }"
+    other=$(grep -rlE "^[[:space:]]*$u[[:space:]]" /etc/sudoers /etc/sudoers.d 2>/dev/null | grep -vxF "$(sudoers_file "$u")")
+    ui_msg "Make deploy only" "'$u' can only deploy now:
+
+  ssh $u@<server> ${apps%%$'\n'*}
+$( (( $(count_ssh_keys "$u") )) || printf '\nIt has no SSH key yet, so it cannot log in: User Management > SSH keys.\n')${other:+
+WARNING: other sudo rules still name $u, remove them with visudo:
+$other}"
+}

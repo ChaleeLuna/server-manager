@@ -249,7 +249,8 @@ user_edit_menu() {
     u=$(pick_user "Edit user") || return
     while :; do
         user_exists "$u" || return
-        extra=(); is_deploy_user "$u" && extra=(apps "Deploy apps - which apps this account may deploy")
+        if is_deploy_user "$u"; then extra=(apps "Deploy apps - which apps this account may deploy")
+        else extra=(only "Make deploy only - can deploy chosen apps, nothing else"); fi
         c=$(UI_NOTAGS=1 ui_menu "Edit: $u" "Name: $(getent passwd "$u" | cut -d: -f5)   Status: $(user_flags "$u")
 Groups: $(id -nG "$u")" "${extra[@]}" \
             reset   "Reset password - a new one is made and shown once" \
@@ -265,6 +266,7 @@ Groups: $(id -nG "$u")" "${extra[@]}" \
             force   "Force change - new password at the next login") || return
         case $c in
             apps)   user_deploy_apps "$u" ;;
+            only)   user_make_deploy "$u" ;;
             reset)  ui_yesno "Reset password" "Generate a new password for '$u'? The old one stops working." && user_reset_password "$u" ;;
             passwd) v=$(ask_new_password "$u") && set_password "$u" "$v" && ui_msg "Password" "Password changed for '$u'." ;;
             name)   cur=$(getent passwd "$u" | cut -d: -f5)
