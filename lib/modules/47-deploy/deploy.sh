@@ -7,6 +7,39 @@
 # dp_notify ok|fail <text>  - Telegram (like the Database menu), .env values hidden
 dp_notify() { db_notify "$1" "$(printf '%s' "$2" | dp_mask "$APP_NAME")"; }
 
+# _dp_excerpt [lines]  - stdin made fit for Telegram: secrets hidden before anything is cut,
+# repeated lines once, the newest [15] lines, at most 200 characters each and 3000 in all
+# (counted as HTML: Telegram refuses a message that was cut inside &lt;)
+_dp_excerpt() {
+    dp_mask "$APP_NAME" | tr -d '\r' | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | grep -v '^[[:space:]]*$' | uniq |
+        tail -n "${1:-15}" | awk '{ l = substr($0, 1, 200); h = l; n += length(l) + 1 + 4 * gsub(/[&<>]/, "", h)
+            if (n > 3000) exit; print l }' | iconv -c -f UTF-8 -t UTF-8 2>/dev/null
+    return 0
+}
+
+# _dp_build_error <file>  - what failed in a build's output: Docker repeats it after a line of
+# dashes; without one the last lines
+_dp_build_error() {
+    if grep -q '^------$' "$1"; then sed -n '/^------$/,$p' "$1" | grep -vE '^-+$' | head -n 25 | _dp_excerpt 25
+    else _dp_excerpt <"$1"; fi
+}
+
+# _dp_notify_fail <text> [error lines]
+_dp_notify_fail() {
+    dp_notify fail "$1${2:+$'\n\n'$2}"$'\n\n'"Full log: Deploy > Logs > Failed deploys"
+    tg_load 2>/dev/null || echo "No Telegram message: Telegram is not set up (Alerts menu)."
+}
+
+# _dp_keep_error <app> <log file>  - keeps the output of a failed run; the newest 10 per app
+_dp_keep_error() {
+    local d="$DP_ERRORS/$1" f
+    ( umask 077; mkdir -p "$d" && cat "$2" >"$d/$(date '+%Y%m%d-%H%M%S').log" ) || return 0
+    for f in $(dp_error_logs "$1" | tail -n +11); do rm -f -- "$d/$f"; done
+}
+
+# dp_error_logs <app>  - file names, newest first
+dp_error_logs() { ( cd "$DP_ERRORS/$1" 2>/dev/null && printf '%s\n' *.log | grep -E '^[0-9]{8}-[0-9]{6}\.log$' | sort -r ); }
+
 # dp_history <sha7> <result> <url|reason>
 dp_history() {
     mkdir -p "$(dirname "$DP_HISTORY")"
@@ -38,6 +71,7 @@ dp_deploy() {
     if ! dp_valid_app "$app" || ! dp_app_load "$app"; then echo "Unknown app: $app"; return 1; fi
     _dp_locked "$app" _dp_deploy_run 2>&1 | dp_mask "$app" | tee "$STATE_DIR/deploy-$app.log"
     rc=${PIPESTATUS[0]}
+    (( rc == 0 )) || _dp_keep_error "$app" "$STATE_DIR/deploy-$app.log"
     return "$rc"
 }
 
@@ -49,7 +83,7 @@ _dp_early_fail() { # sha7 reason
 }
 
 _dp_deploy_run() {
-    local prev ws sha sha7=- rel prevrel prev7 reason logs msg url
+    local prev ws sha sha7=- rel prevrel prev7 reason logs msg url out rc
     prev=$(dp_current)
     echo "==> Deploy $APP_NAME ($APP_REPO, branch $APP_BRANCH)"
     dp_compose_version_ok || { _dp_early_fail - "$DP_REASON"; return 1; }
@@ -73,21 +107,27 @@ _dp_deploy_run() {
     fi
 
     echo "==> Building"
-    if ! dp_build "$rel"; then
+    out=$(mktemp)
+    dp_build "$rel" 2>&1 | tee "$out"; rc=${PIPESTATUS[0]}
+    logs=$(_dp_build_error "$out"); rm -f "$out"
+    if (( rc != 0 )); then
         echo "FAILED: build failed"
         if [[ -n $prev ]]; then
             dp_write_override "$(dp_rel_dir)/$prev"
             dp_history "$sha7" BUILD-FAILED "build failed"
-            dp_notify fail "Deploy FAILED: $APP_NAME $sha7 - build failed - still running $(dp_rel_sha "$prev")"
+            _dp_notify_fail "Deploy FAILED: $APP_NAME $sha7 - build failed - still running $(dp_rel_sha "$prev")" "$logs"
         else
             dp_history "$sha7" BUILD-FAILED "build failed"
-            dp_notify fail "Deploy FAILED: $APP_NAME $sha7 - build failed (first deploy, nothing to roll back to)"
+            _dp_notify_fail "Deploy FAILED: $APP_NAME $sha7 - build failed (first deploy, nothing to roll back to)" "$logs"
         fi
         return 1
     fi
 
     echo "==> Starting and checking (up to $DP_WAIT s)"
-    if dp_up "$rel" && dp_health_wait "$rel"; then
+    out=$(mktemp)
+    dp_up "$rel" 2>&1 | tee "$out"; rc=${PIPESTATUS[0]}
+    logs=$(_dp_excerpt 5 <"$out"); rm -f "$out"
+    if (( rc == 0 )) && dp_health_wait "$rel"; then
         dp_set_current "$rel"
         dp_trim_releases "$prev"
         url=$(dp_url)
@@ -106,8 +146,10 @@ _dp_deploy_run() {
 
     reason=${DP_REASON:-docker compose up failed}
     echo "FAILED: $reason"
-    logs=""
-    if [[ -n ${DP_BAD_SERVICE:-} ]]; then logs=$(dp_service_logs "$rel" "$DP_BAD_SERVICE"); printf '%s\n' "$logs"; fi
+    (( rc != 0 )) || logs=""                         # what "up" said matters only when it failed
+    out=$(dp_service_logs "$rel" "${DP_BAD_SERVICE:-}")
+    echo "==> Logs of ${DP_BAD_SERVICE:-all services}"; printf '%s\n' "$out"
+    logs+=${logs:+$'\n'}$(_dp_excerpt <<<"$out")
     if [[ -n $prev ]]; then
         prevrel="$(dp_rel_dir)/$prev" prev7=$(dp_rel_sha "$prev")
         echo "==> Rolling back to $prev7"
@@ -126,7 +168,7 @@ _dp_deploy_run() {
     fi
     echo "$msg"
     log "FAIL deploy: $APP_NAME $sha7: $reason"
-    dp_notify fail "$msg${logs:+$'\n'$logs}"
+    _dp_notify_fail "$msg" "$logs"
     return 1
 }
 
@@ -135,8 +177,12 @@ dp_rollback() {
     local app=${1:-} name=${2:-}
     if ! dp_valid_app "$app" || ! dp_app_load "$app"; then echo "Unknown app: $app"; return 1; fi
     [[ $name =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{7}$ && -d $(dp_rel_dir)/$name ]] || { echo "No such release: $name"; return 1; }
-    _dp_locked "$app" _dp_rollback_run "$name" 2>&1 | dp_mask "$app"
-    return "${PIPESTATUS[0]}"
+    local out rc; out=$(mktemp)
+    _dp_locked "$app" _dp_rollback_run "$name" 2>&1 | dp_mask "$app" | tee "$out"
+    rc=${PIPESTATUS[0]}
+    (( rc == 0 )) || _dp_keep_error "$app" "$out"
+    rm -f "$out"
+    return "$rc"
 }
 
 _dp_rollback_run() {
@@ -155,7 +201,9 @@ _dp_rollback_run() {
     local reason=${DP_REASON:-docker compose up failed}
     echo "FAILED: $reason"
     dp_history "$sha7" FAILED "rollback: $reason"
-    dp_notify fail "Rollback FAILED: $APP_NAME to $sha7 - $reason"
+    local logs=""
+    if [[ -n ${DP_BAD_SERVICE:-} ]]; then logs=$(dp_service_logs "$rel" "$DP_BAD_SERVICE"); printf '%s\n' "$logs"; fi
+    _dp_notify_fail "Rollback FAILED: $APP_NAME to $sha7 - $reason" "$(_dp_excerpt <<<"$logs")"
     if [[ -n $prev && $prev != "$name" ]]; then
         echo "==> Starting $(dp_rel_sha "$prev") again"
         dp_write_override "$(dp_rel_dir)/$prev"

@@ -294,7 +294,7 @@ Its address ($(dp_url)) stops working." || return 1
     fi
     dp_quick_stop "$app"
     dp_runner_remove "$app"
-    rm -rf -- "${DP_APPS_DIR:?}/${app:?}" "${DP_SRV:?}/${app:?}"
+    rm -rf -- "${DP_APPS_DIR:?}/${app:?}" "${DP_SRV:?}/${app:?}" "${DP_ERRORS:?}/${app:?}"
     if ! dp_offline "$mode" "$host" "$ts"; then
         ui_msg "Remove app" "Some parts are left in Cloudflare: DNS record $host and its route.
 Remove them in the Cloudflare dashboard. ($DP_REASON)"

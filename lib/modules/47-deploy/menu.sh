@@ -109,17 +109,34 @@ dp_history_text() {
     tac "$DP_HISTORY" | awk -F'\t' '{printf "%-19s %-14s %-8s %-12s %s\n", $1, $2, $3, $4, $5}'
 }
 
+# dp_failed_menu <app>  - choose one of the kept error logs
+dp_failed_menu() {
+    local app=$1 f items
+    while :; do
+        items=()
+        while read -r f; do
+            [[ -n $f ]] || continue
+            items+=("$f" "${f:0:4}-${f:4:2}-${f:6:2} ${f:9:2}:${f:11:2}  $(sed -n 's/^FAILED: //p' "$DP_ERRORS/$app/$f" | head -n1 | cut -c1-60)")
+        done < <(dp_error_logs "$app")
+        (( ${#items[@]} )) || { ui_msg "Failed deploys" "No failed deploy of $app is kept."; return; }
+        f=$(UI_NOTAGS=1 ui_menu "Failed deploys" "Failed deploys of $app, newest first" "${items[@]}") || return
+        ui_text "$app $f" <"$DP_ERRORS/$app/$f"
+    done
+}
+
 dp_logs_menu() {
     local c a rel
     while :; do
         c=$(UI_NOTAGS=1 ui_menu "Logs" "Secrets from .env show as ***" \
             history "Deploy history - newest first, all apps" \
             last    "Last deploy output - one app" \
+            failed  "Failed deploys - the error log of each, the last 10 per app" \
             app     "App logs - last 200 lines of an app") || return
         case $c in
             history) dp_history_text | ui_text "Deploy history" ;;
             last)    a=$(dp_pick_app "Last deploy output") &&
                      { cat "$STATE_DIR/deploy-$a.log" 2>/dev/null || echo "No deploy yet."; } | ui_text "Last deploy of $a" ;;
+            failed)  a=$(dp_pick_app "Failed deploys") && dp_failed_menu "$a" ;;
             app)     a=$(dp_pick_app "App logs") && dp_app_load "$a" && {
                          rel=$(dp_current)
                          if [[ -z $rel ]]; then echo "$a is not running yet."

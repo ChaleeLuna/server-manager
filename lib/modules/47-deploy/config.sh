@@ -15,6 +15,7 @@ DP_CF_CONF="$CONF_DIR/cloudflare.conf"
 DP_CFD_DIR="$CONF_DIR/cloudflared"
 DP_CFD_CT=server-manager-cloudflared
 DP_HISTORY="$STATE_DIR/deploy-history.log"
+DP_ERRORS="$STATE_DIR/deploy-errors"               # <app>/<time>.log: output of failed deploys
 DP_TEMPLATE_DIR=/opt/server-manager             # where the template's workflow looks for this tool
 DP_TEMPLATES=(                                  # key|template repo on GitHub|name in the menu
     "fastapi|ChaleeLuna/web-app-template|React (Vite) + Python FastAPI"

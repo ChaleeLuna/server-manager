@@ -17,6 +17,10 @@ HOW A DEPLOY WORKS
   Not OK: the version before it starts again, Telegram says
   "Deploy FAILED ... rolled back". A failed build leaves the
   old version running.
+  Telegram also shows the lines that say what went wrong
+  (Telegram is set up in the Alerts menu). The whole output is
+  kept: Logs > Failed deploys, the last 10 per app. Values
+  from .env show as ***, other data in the app's log does not.
 
 A NEW PROJECT IN ONE GO
   Apps > Create app makes a private GitHub repo from a
