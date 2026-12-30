@@ -445,6 +445,18 @@ class HttpTest(unittest.TestCase):
         for p in ("/server.py", "/../server.py", "/%2e%2e/server.py", "//etc/passwd", "/api", "/api/topic/", "/api/topic/passwd", "/api/topic/log", "/x"):
             self.assertEqual(self.ask(p)[0].status, 404, p)
 
+    def test_thai_font_comes_from_here(self):
+        r, _ = self.ask("/noto-sans-thai.woff2")
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "font/woff2"))
+        self.assertIn("max-age=", r.getheader("Cache-Control"))
+        self.assertIn("font-src 'self'", self.ask("/")[0].getheader("Content-Security-Policy"))
+        with open(os.path.join(os.path.dirname(os.path.abspath(s.__file__)), "web", "app.css"), encoding="utf-8") as h:
+            css = h.read()
+        for ref in re.findall(r'url\("?([^")]+)', css):
+            self.assertIn(ref, s.FILES)
+        for var in ("--font:", "--mono:"):
+            self.assertTrue(css.split(var)[1].startswith('"Noto Sans Thai",'), var)
+
     def test_real_page_is_complete(self):
         web = os.path.join(os.path.dirname(os.path.abspath(s.__file__)), "web")
         self.assertEqual({f[0] for f in s.FILES.values()}, set(os.listdir(web)))

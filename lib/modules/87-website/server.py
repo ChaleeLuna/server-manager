@@ -32,10 +32,11 @@ READ_MAX = 8 * 1024 * 1024
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/app.css": ("app.css", "text/css; charset=utf-8"),
          "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+         "/noto-sans-thai.woff2": ("noto-sans-thai.woff2", "font/woff2"),
          "/icon.svg": ("icon.svg", "image/svg+xml"),
          "/icon-180.png": ("icon-180.png", "image/png"),
          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json")}
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; "
        "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
@@ -560,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
         self.send_response(code)
         for k, v in (("Content-Type", kind), ("Content-Length", str(len(body))),
-                     ("Cache-Control", "no-cache" if store else "no-store"),
+                     ("Cache-Control", "max-age=604800" if kind == "font/woff2" else "no-cache" if store else "no-store"),
                      ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff"),
                      ("Referrer-Policy", "no-referrer"), ("Cross-Origin-Resource-Policy", "same-origin")):
             self.send_header(k, v)
