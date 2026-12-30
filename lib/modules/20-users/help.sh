@@ -73,6 +73,8 @@ DEPLOY ONLY USERS
   or port forwarding, and sudo allows only the deploy of the apps you
   tick. It deploys the code that was pushed last. A push to GitHub
   still deploys without any account.
+  An account that exists: Edit user > Make deploy only. It shows what
+  the account loses first.
   After restoring a server: Edit user > Deploy apps sets it up again.
   Never add such an account to the docker group: that is root.
 

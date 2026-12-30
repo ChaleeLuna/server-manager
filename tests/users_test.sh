@@ -7,7 +7,7 @@ source /src/tests/assert.sh
 setup_env() {
     T=$(mktemp -d)
     local u; for u in dep dep2 deploy; do userdel -rf "$u" 2>/dev/null; done
-    rm -f /etc/sudoers.d/server-manager-*; groupdel sm-deploy 2>/dev/null
+    rm -f /etc/sudoers.d/server-manager-*; rm -rf /root/server-manager-backup; groupdel sm-deploy 2>/dev/null
     rm -rf /usr/local/lib/server-manager /etc/ssh; mkdir -p /etc/ssh/sshd_config.d
     echo 'Include /etc/ssh/sshd_config.d/*.conf' >/etc/ssh/sshd_config
     source /src/lib/core.sh
@@ -103,6 +103,27 @@ test_a_user_named_deploy_keeps_the_runner_rule() {
 test_a_lost_group_is_repaired() {
     _add; gpasswd -d dep sm-deploy >/dev/null; assert_true "still known" is_deploy_user dep
     rm "$T/answers"; ANSWERS=shop user_deploy_apps dep; assert_contains "$(id -nG dep)" sm-deploy "back"
+}
+_person() { useradd -m -s /bin/bash -G docker,adm dep; echo dep:pw12345678 | chpasswd; sudo_write dep "ALL=(ALL:ALL) NOPASSWD: ALL"; }
+test_make_deploy_only() {
+    groupadd -f docker; _person; echo mine >/home/dep/file; mkdir -p /home/dep/.ssh; echo "$KEY" >/home/dep/.ssh/authorized_keys
+    crontab() { case $1 in -l) [[ ! -f $T/nocron ]] && echo '* * * * * /home/dep/x' ;; -r) touch "$T/nocron" ;; esac; }
+    runuser -u dep -- sleep 300 & sleep 0.3
+    ANSWERS=$'shop\nyes'; user_make_deploy dep
+    assert_eq "dep sm-deploy" "$(id -nG dep)" "no other group"; assert_eq "* $DU_COMMAND" "$(pw_hash dep) $(getent passwd dep | cut -d: -f7)" "no password, no shell"
+    assert_eq DEPLOY "$(user_flags dep)" "not an admin"; assert_false "root" runuser -u dep -- sudo -n /bin/bash -c id 2>/dev/null
+    assert_eq "ROOT=0 --deploy shop" "$(SSH_ORIGINAL_COMMAND=shop runuser -u dep -- "$DU_COMMAND" 2>&1)" "deploys"
+    assert_eq "" "$(pgrep -u dep)" "nothing runs any more"; assert_true "cron removed" test -f "$T/nocron"
+    assert_contains "$(cat /root/server-manager-backup/crontab-dep-*)" "/home/dep/x" "cron saved"
+    assert_eq "mine 1" "$(cat /home/dep/file) $(count_ssh_keys dep)" "files and keys kept"
+    assert_contains "$(cat "$T/ui.log")" "docker" "said before"
+}
+test_make_deploy_only_refuses() {
+    groupadd -f docker; _person; crontab() { return 1; }
+    ADMIN=dep; ANSWERS=$'shop\nyes'; user_make_deploy dep; assert_eq 1 $? "the admin at work"; ADMIN=root
+    rm -f "$T/answers"; ANSWERS=$'shop\nno'; user_make_deploy dep; assert_eq "SUDO /bin/bash" "$(user_flags dep) $(getent passwd dep | cut -d: -f7)" "said no: unchanged"
+    usermod -g docker dep; user_make_deploy dep; assert_eq 1 $? "primary group docker"; usermod -g dep dep
+    rm -f "$T/answers"; ANSWERS=$'shop\nyes'; sudo_write() { return 1; }; user_make_deploy dep; assert_false "failure leaves no sudo" is_sudo dep
 }
 test_a_person_is_added_as_before() {
     ANSWERS=$'person\ndep\n\n\nno\nno'; user_add
