@@ -146,7 +146,7 @@ selfupdate_foreign_entry() {
     local e
     while IFS= read -r e; do
         case $e in
-            server-manager.sh|lib|tests|docs|repository-template|repository-template-node|.github|README*|LICENSE*|CHANGELOG*|.gitattributes|.gitignore) ;;
+            server-manager.sh|install.sh|lib|tests|docs|repository-template|repository-template-node|.github|README*|LICENSE*|CHANGELOG*|.gitattributes|.gitignore) ;;
             *) printf '%s' "$e"; return 0 ;;
         esac
     done < <(find "$BASE_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null)

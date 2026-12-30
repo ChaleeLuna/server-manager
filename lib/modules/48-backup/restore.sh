@@ -337,7 +337,7 @@ sb_restore_db() {
     if db_installed; then
         db_load
         docker network inspect "$DB_NET" >/dev/null 2>&1 || docker network create "$DB_NET" >/dev/null 2>&1
-        mkdir -p "$DB_DATA"
+        mkdir -p "$DB_DATA"; db_compose_text >"$DB_COMPOSE"     # the old server may have had another folder
         if db_compose up -d >/dev/null 2>&1 && db_wait_healthy; then _sb_ok "PostgreSQL ($DB_IMAGE)"
         else _sb_bad "databases" "PostgreSQL did not start - see: docker logs $DB_CT"; return 1; fi
     else

@@ -8,7 +8,8 @@ DB_COMPOSE="$DB_DIR/compose.yml"
 DB_ENV="$DB_DIR/postgres.env"                     # POSTGRES_PASSWORD=... (600)
 DB_CONF="$DB_DIR/settings.conf"
 DB_CREDS="$DB_DIR/credentials"                    # "user database password" (600)
-DB_DATA=/var/lib/server-manager/postgres/data
+DB_DATA_NEW=/opt/postgresql/data DB_DATA_OLD=/var/lib/server-manager/postgres/data
+DB_DATA=$(in_opt "$DB_DATA_NEW" "$DB_DATA_OLD")
 DB_BACKUP_DIR=/var/backups/server-manager/postgres
 DB_RCLONE_CONF="$CONF_DIR/rclone.conf"
 DB_CT=server-manager-postgres                     # container name = host name for apps
