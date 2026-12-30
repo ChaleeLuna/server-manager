@@ -70,7 +70,9 @@ WantedBy=sockets.target
 EOF
 }
 
-# ProtectSystem: whatever the reader runs, it cannot write outside its own state folder
+# ProtectSystem: whatever the reader runs, it cannot write outside its own state folder.
+# ufw and iptables must open their lock files for writing even to tell the state (without
+# that the firewall looks off); after a boot the files are not there yet, so make them first
 wb_unit_reader() {
     cat <<EOF
 # Created by server-manager (Website). Reads one topic and ends.
@@ -79,6 +81,7 @@ Description=server-manager website reader
 CollectMode=inactive-or-failed
 
 [Service]
+ExecStartPre=-+/usr/bin/touch /run/ufw.lock /run/xtables.lock
 ExecStart=/bin/bash "$BASE_DIR/server-manager.sh" --web-read
 StandardInput=socket
 StandardOutput=socket
@@ -89,6 +92,7 @@ LogLevelMax=warning
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=$STATE_DIR $LOG_FILE
+ReadWritePaths=-/run/ufw.lock -/run/xtables.lock
 RuntimeDirectory=sshd
 RuntimeDirectoryPreserve=yes
 ProtectHome=read-only

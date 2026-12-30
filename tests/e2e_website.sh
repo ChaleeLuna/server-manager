@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd); repo=$(dirname "$here")
 IMG=server-manager-e2e-website CT=sm-e2e-website-$$
 docker build -q -t "$IMG" - >/dev/null <<'DOCKER' || exit 1
 FROM ubuntu:24.04
-RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv python3 jq curl iproute2 procps openssh-server sudo >/dev/null \
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv python3 jq curl iproute2 procps openssh-server sudo ufw fail2ban >/dev/null \
  && systemctl mask systemd-resolved systemd-networkd getty.target console-getty.service systemd-logind >/dev/null 2>&1; true
 CMD ["/sbin/init"]
 DOCKER
@@ -19,6 +19,7 @@ check() { local n=$1; shift; if "$@"; then ok "$n"; else no "$n"; fi; }
 for i in $(seq 30); do systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 0.5; done
 B="/opt/server manager"                       # a space in the path must not matter
 mkdir -p "$B"; cp -r /src/server-manager.sh /src/lib "$B/"
+echo "in_container() { return 1; }" >>"$B/lib/shared/system.sh"       # the audit skips the firewall in a container
 cat >/usr/local/bin/tailscale <<'TS'
 #!/bin/bash
 case "$*" in
@@ -61,6 +62,21 @@ for f in / /app.css /app.js /icon.svg /icon-180.png /noto-sans-thai.woff2 /manif
 has() { jq -e "$2" <<<"$(get "$1")" >/dev/null; }
 check "live numbers" has /api/live '.cpu >= 0 and .ram_total > 0'
 check "sshd settings are read" has /api/topic/security '.data.ssh.passwords | test("yes|no")'
+# the reader is locked down: everything the audit says must still be what the menu says
+ufw allow 22/tcp >/dev/null; ufw --force enable >/dev/null; ufw status | grep -q '^Status: active' || no "ufw is on in this container"
+systemctl start fail2ban; sleep 2
+rm -f /run/ufw.lock /run/xtables.lock        # as after a boot
+systemctl restart server-manager-web; sleep 2          # forgets the answers from before
+check "firewall is on" has /api/topic/security '.data.firewall.active and (.data.firewall.rules | test("22/tcp"))'
+check "ports know the firewall" has /api/topic/ports '.data.firewall'
+CMD=alerts_enable sm >/dev/null 2>&1; get '/api/topic/alerts?again=1' >/dev/null; sleep 6
+[[ $(get '/api/topic/alerts?again=1' | jq .data.enabled) == true ]] && ok "alerts are on" || no "alerts are on"
+CMD=alerts_disable sm >/dev/null 2>&1; sleep 6
+[[ $(get '/api/topic/alerts?again=1' | jq .data.enabled) == false ]] && ok "alerts are off" || no "alerts are off"
+CMD='sec_scan; for i in "${!SEC_IDS[@]}"; do echo "${SEC_IDS[i]} ${SEC_LEVELS[i]} ${SEC_TITLES[i]}"; done' sm >/tmp/audit.menu 2>/dev/null
+get /api/topic/security | jq -r '.data.items[] | "\(.id) \(.level) \(.title)"' >/tmp/audit.web
+echo "     audit: $(wc -l </tmp/audit.menu) checks"
+diff /tmp/audit.menu /tmp/audit.web && [[ -s /tmp/audit.menu ]] && ok "same audit as in the menu" || no "same audit as in the menu"
 t0=$(date +%s%N)
 for t in system disks services ports procs apps docker dockerdisk databases security alerts backups drive updates logs; do
     a=$(get "/api/topic/$t"); [[ $(jq -r .ok <<<"$a") == true ]] && ok "topic $t" || no "topic $t" "${a:0:200}"
