@@ -80,9 +80,10 @@ cleanup() {
     done
     if [[ -n $STAMP ]] && db_drive_ready; then
         for f in "${D}_$STAMP.dump" "_roles_$STAMP.sql"; do
-            db_rclone deletefile --drive-use-trash=false "gdrive:$DB_DRIVE_DIR/$f" >/dev/null 2>&1 &&
+            db_rclone deletefile --drive-use-trash=false "gdrive:$DB_DRIVE_DIR/$(db_drive_path "$f")" >/dev/null 2>&1 &&
                 echo "  removed $f from Google Drive"
         done
+        db_rclone rmdir "gdrive:$DB_DRIVE_DIR/$D" >/dev/null 2>&1       # only when empty
     fi
     if [[ -n $LAST_SAVE ]]; then printf '%s\n' "$LAST_SAVE" >"$LAST"; else rm -f "$LAST"; fi
 }
@@ -148,7 +149,7 @@ if [[ -z $DRIVE ]]; then
 else
     name=${DUMP##*/}
     want=$(stat -c %s "$DUMP")
-    got=$(db_rclone lsf --format sp "gdrive:$DB_DRIVE_DIR/$name" 2>/dev/null | head -n1 | cut -d';' -f1)
+    got=$(db_rclone lsf --format sp "gdrive:$DB_DRIVE_DIR/$(db_drive_path "$name")" 2>/dev/null | head -n1 | cut -d';' -f1)
     check "$name is on Drive, same size ($want bytes)" test "$got" = "$want"
     check "listed for Restore from Drive" eval 'db_drive_list | grep -qx "$name"'
     mv -- "$DUMP" "$DUMP.selftest-hold"          # make sure the restore really downloads

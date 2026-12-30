@@ -96,7 +96,7 @@ _db_backup_locked() {
 
     if declare -F db_drive_ready >/dev/null && db_drive_ready; then
         if (( ${#files[@]} )) && db_drive_upload "${files[@]}"; then
-            drive="OK"; db_drive_trim
+            drive="OK"; db_drive_trim; db_drive_tidy
         else
             drive="FAILED${DB_DRIVE_ERROR:+: $DB_DRIVE_ERROR}"; rc=1
         fi

@@ -41,7 +41,10 @@ GOOGLE DRIVE
     1. install rclone (https://rclone.org/downloads/)
     2. run:  rclone authorize "drive"
     3. paste the line it prints into: Google Drive > Connect Google Drive
-  Copies go to the folder $DB_DRIVE_DIR (not encrypted).
+  Copies go to the folder $DB_DRIVE_DIR (not encrypted),
+  one folder per app:  <app>/<app>-2026-12-30-03-00-00.dump
+  A database without an app has a folder with its own name; the users
+  are in _roles. Backups made before v1.17 move there by themselves.
   rclone uses full Drive access (scope "drive"), so it can also read the
   backups made by this server before - needed to restore on a new server.
 
