@@ -280,6 +280,7 @@ test_turn_on() {
     assert_contains "$u" "SocketMode=0600" "socket is private"
     assert_contains "$u" "--web-read" "reader"
     assert_contains "$u" "CollectMode=inactive-or-failed" "a failed read is not a failed service"
+    assert_contains "$u" "ReadWritePaths=-/run/ufw.lock" "ufw can tell its state"
     assert_true "is on" wb_enabled
 }
 test_turn_on_says_no() {
