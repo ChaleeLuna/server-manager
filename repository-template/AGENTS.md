@@ -64,7 +64,8 @@ Breaking one of these breaks a deploy, or another app on the same server.
    uses it. Never edit a migration that is already on `main`.
 8. **Secrets** live only in the app's `.env` on the server (Deploy > Apps > Edit app >
    Edit .env). Never in Git, an image, a log or `frontend/` (everything there is public).
-   List new names, without values, in `.env.example`.
+   List new names in `.env.example`, without a comment sign: each deploy adds the missing ones
+   to the server's `.env` and never changes values there. Leave secrets empty in it.
 9. **Never use `self-hosted` in a workflow that runs on pull requests**, and use only
    `actions/*` actions pinned to a commit. The server's runner can become root.
 10. The client's address in `X-Forwarded-For` can be faked: do not use it for access control.

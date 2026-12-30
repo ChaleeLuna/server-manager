@@ -63,6 +63,10 @@ WHAT TO PUT IN ANOTHER REPO
   - Secrets go in the app's .env on this server, never in the
     repo: Deploy > Apps, item Edit .env. A change counts from the
     next deploy on.
+  - List the names in .env.example in the repo: every deploy
+    adds the ones .env does not have yet and never changes
+    those it has. Passwords, keys and tokens are added empty;
+    Telegram names them so you can fill them in.
   - Is it running? Apps > List apps.
 
 GITHUB RUNNER

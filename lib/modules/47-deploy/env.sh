@@ -74,6 +74,37 @@ dp_env_del() {
     printf '%s' "${new:+$new$'\n'}" | _dp_env_write "$1"
 }
 
+# dp_env_sync <.env.example of a release> <.env>  - adds the variables only the example has, at
+# the end; nothing that is in .env changes. A secret or a placeholder of the example is known
+# to everyone who sees the repo, so it is added without its value. 1 = could not save
+dp_env_sync() {
+    local have new old=""
+    [[ -f $1 && ! -L $1 ]] || return 0               # a link could point at another app's secrets
+    if [[ -f $2 ]]; then
+        old=$(cat -- "$2") || return 1
+        # a quote that is never closed would swallow what is added: leave that file alone
+        have=$(awk "$_DP_ENV_AWK"' END { if (q != "") exit 1; for (i = 1; i <= n; i++) print order[i] }' "$2") || return 0
+    fi
+    new=$(HAVE=$have awk "$_DP_ENV_AWK"'
+        function hidden(k, v) {
+            k = toupper(k); v = tolower(v)
+            return k ~ /(SECRET|PASSWORD|PASSWD|PASS|PWD|TOKEN|KEY|SALT|CREDENTIALS?|DSN)[0-9]*$/ ||
+                v ~ /change[-_ ]?(me|this)|replace[-_ ]?(me|this|with)|placeholder|^your[-_ ]|^<.*>$|^xxx+$/ ||
+                v ~ /:\/\/[^\/@ ]*:[^\/@ ]*@/
+        }
+        END {
+            m = split(ENVIRON["HAVE"], h, "\n"); for (i = 1; i <= m; i++) skip[h[i]] = 1
+            for (i = 1; i <= n; i++) {
+                k = order[i]
+                if (k in skip || k ~ /^(COMPOSE_|DOCKER_(HOST|CONTEXT|CONFIG|TLS|CERT))/) continue   # those steer docker itself
+                if (hidden(k, val[k]) || (q != "" && own[NR] == k)) { print k "="; continue }
+                for (j = last[k]; j <= NR && own[j] == k; j++) { sub(/\r$/, "", line[j]); print line[j] }
+            }
+        }' "$1") || return 1
+    [[ -n $new ]] || return 0
+    mkdir -p "$(dirname "$2")" && printf '%s\n' "${old:+$old$'\n'}$new" | _dp_env_write "$2"
+}
+
 # dp_env_waiting <app>  - the running release has another .env than the one kept here
 dp_env_waiting() {
     local cur f; f="$(dp_app_dir "$1")/.env"

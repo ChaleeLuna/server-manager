@@ -42,7 +42,7 @@ dp_write_override() {
 }
 
 # dp_release_new <ws> <sha>  - the files of commit <sha> (not the working tree: nothing a
-# build step left behind) + .env; prints the folder
+# build step left behind) + .env, completed from the commit's .env.example; prints the folder
 dp_release_new() {
     local ws=$1 sha=$2 rel env real base tmp
     # the checkout belongs to the runner user: no part of its path may be a link elsewhere
@@ -58,6 +58,7 @@ dp_release_new() {
     (( st[0] == 0 && st[1] == 0 )) || { echo "could not copy commit ${sha:0:7} out of the checkout" >&2; rm -rf -- "$rel"; return 1; }
     chmod 755 "$rel"                                  # never the checkout's own mode
     env="$(dp_app_dir "$APP_NAME")/.env"
+    dp_env_sync "$rel/.env.example" "$env" || { echo "could not add the new variables to .env: is the disk full?" >&2; rm -rf -- "$rel"; return 1; }
     tmp=$(mktemp "$(dp_rel_dir)/.env.XXXXXX") || return 1    # written aside, then renamed over
     if [[ -f $env ]]; then cat "$env" >"$tmp"; fi       # whatever the checkout put at .env
     chmod 600 "$tmp"; mv -f "$tmp" "$rel/.env"

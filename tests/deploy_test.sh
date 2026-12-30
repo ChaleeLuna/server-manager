@@ -1186,6 +1186,58 @@ test_env_values_survive() {
     assert_eq "" "$(dp_env_get "$F" V)" "a refused value changes nothing"
     for v in '' 1A 'A B' 'A=B' 'A-B' $'A\nB'; do assert_false "name $v" dp_env_set "$F" "$v" x; done
 }
+# --- .env follows the repo's .env.example -----------------------------------------------------
+_ex() { X=$T/example; printf '%s\n' "$@" >"$X"; }
+test_env_sync_adds_only_what_is_missing() {
+    _env '# mine' 'A=1' '' 'OWN="kept as is" # c' 'EMPTY='
+    _ex '# example' 'A=other' '# OFF=1' 'EMPTY=filled' 'export B=two # why' 'C="x y"' 'D=' 'E="l1' 'A2=inside' 'l3"'
+    assert_true sync dp_env_sync "$X" "$F"
+    assert_eq '# mine|A=1||OWN="kept as is" # c|EMPTY=|export B=two # why|C="x y"|D=|E="l1|A2=inside|l3"|' "$(_cat)" "old lines untouched, new ones at the end"
+    assert_eq 600 "$(stat -c %a "$F")" "private"
+    local before; before=$(stat -c %i "$F"); dp_env_sync "$X" "$F"; assert_eq "$before" "$(stat -c %i "$F")" "nothing written the second time"
+}
+test_env_sync_leaves_known_secrets_empty() {
+    _env 'A=1'
+    _ex 'JWT_SECRET=dev' 'api_key="abc"' 'DB_PASSWORD=postgres' 'BOT_TOKEN=123' 'HOST=<your host>' 'NAME=change-me' 'MAIL=your-mail@x.io' \
+        'DATABASE_URL=postgresql://app:app@db:5432/app' 'CACHE_URL=redis://cache:6379' 'TOKEN_TTL=15m' 'MAX_TOKENS=4096' 'PASSWORD_MIN_LENGTH=8'
+    dp_env_sync "$X" "$F"
+    assert_eq 'A=1|JWT_SECRET=|api_key=|DB_PASSWORD=|BOT_TOKEN=|HOST=|NAME=|MAIL=|DATABASE_URL=|CACHE_URL=redis://cache:6379|TOKEN_TTL=15m|MAX_TOKENS=4096|PASSWORD_MIN_LENGTH=8|' "$(_cat)" "secrets and placeholders empty, settings copied"
+}
+test_env_sync_odd_files() {
+    _env 'A=1'
+    assert_true "no example" dp_env_sync "$T/none" "$F"; assert_eq "A=1|" "$(_cat)" "unchanged"
+    echo 'STOLEN=x' >"$T/other"; ln -s "$T/other" "$T/link"; dp_env_sync "$T/link" "$F"; assert_eq "A=1|" "$(_cat)" "a link is not followed"
+    _ex 'COMPOSE_PROJECT_NAME=dev' 'DOCKER_HOST=tcp://x' 'B=2'; dp_env_sync "$X" "$F"; assert_eq "A=1|B=2|" "$(_cat)" "nothing that steers docker"
+    printf 'A=1' >"$F"; printf 'C=3\r\n' >"$X"; dp_env_sync "$X" "$F"; assert_eq "A=1|C=3|" "$(_cat)" "no line end, Windows line ends"
+    _env 'A=1'; _ex 'B="never closed' 'C=3'; dp_env_sync "$X" "$F"; assert_eq "A=1|B=|" "$(_cat)" "open quote in the example"
+    _env 'A="never closed'; _ex 'B=2'; dp_env_sync "$X" "$F"; assert_eq 'A="never closed|' "$(_cat)" "open quote in .env: left alone"
+    rm -r "$DP_APPS_DIR/shop"; dp_env_sync "$X" "$F"; assert_eq "B=2|" "$(_cat)" "no .env yet"; assert_eq 600 "$(stat -c %a "$F")" "private"
+}
+test_release_env_follows_the_example() {
+    _app private; _gitws f=x .env.example=NEW=1; _env 'K=v'
+    echo 'UNCOMMITTED=1' >>"$(dp_workspace)/.env.example"
+    local rel; rel=$(dp_release_new "$(dp_workspace)" "$GITSHA")
+    assert_eq "K=v|NEW=1|" "$(_cat)" "kept for the next deploy"; assert_eq "K=v|NEW=1|" "$(tr '\n' '|' <"$rel/.env")" "used by this one"
+}
+test_release_stops_when_env_cannot_be_saved() {
+    _app private; _gitws f=x .env.example=NEW=1; _env 'K=v'; _dp_env_write() { cat >/dev/null; return 1; }
+    assert_false stops dp_release_new "$(dp_workspace)" "$GITSHA"
+    assert_eq "K=v|" "$(_cat)" ".env as it was"; assert_eq "" "$(ls "$DP_SRV/shop/releases")" "no half release"
+}
+test_deploy_tells_about_new_variables() {
+    _deployable shop; _env 'K=topsecret1'; printf 'K=\nPORT_X=3000\nSESSION_SECRET=\n' >"$DEPLOY_WS/.env.example"
+    dp_deploy shop >"$T/out"
+    local want="new in .env from .env.example: PORT_X, SESSION_SECRET"
+    assert_contains "$(cat "$T/out")" "$want" "output"; assert_contains "$(cat "$T/tg.log")" "$want" "telegram"
+    assert_contains "$(cat "$T/tg.log")" "Without a value: SESSION_SECRET" "what to fill in"
+    assert_eq 1 "$(grep -c '^⚠️' "$T/tg.log")" "a warning"
+    : >"$T/tg.log"; dp_deploy shop >"$T/out"; assert_not_contains "$(cat "$T/out" "$T/tg.log")" "new in .env" "said once"
+}
+test_deploy_tells_about_new_variables_when_it_fails() {
+    _deployable shop; echo 'SESSION_SECRET=' >"$DEPLOY_WS/.env.example"; dp_check_compose() { DP_REASON="SESSION_SECRET is missing"; return 1; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "Without a value: SESSION_SECRET" "telegram"
+}
 test_env_menu() {
     _mkapp shop none "" 3000; _env 'A=1' 'OLD=x'; mkdir -p "$DP_SRV/shop/releases/r1"; cp "$F" "$DP_SRV/shop/releases/r1/.env"
     APP_NAME=shop dp_set_current "$DP_SRV/shop/releases/r1"; dp_deploy() { echo "deploy $1" >>"$T/calls"; }

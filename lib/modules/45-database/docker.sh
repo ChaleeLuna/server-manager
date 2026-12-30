@@ -8,7 +8,7 @@
 # Telegram is not set up, never fails the caller
 db_notify() {
     tg_load 2>/dev/null || return 0
-    local e="✅"; [[ $1 == fail ]] && e="❌"
+    local e="✅"; [[ $1 == fail ]] && e="❌"; [[ $1 == warn ]] && e="⚠️"
     alert_event "$e" "$2" 2>/dev/null || true
     return 0
 }
