@@ -4,7 +4,7 @@
 #  health -> online, or roll back; Telegram + history; one at a time per app
 # =============================================================================
 
-# dp_notify ok|fail <text>  - Telegram (like the Database menu), .env values hidden
+# dp_notify ok|warn|fail <text>  - Telegram (like the Database menu), .env values hidden
 dp_notify() { db_notify "$1" "$(printf '%s' "$2" | dp_mask "$APP_NAME")"; }
 
 # _dp_excerpt [lines]  - stdin made fit for Telegram: secrets hidden before anything is cut,
@@ -82,8 +82,23 @@ _dp_early_fail() { # sha7 reason
     return 1
 }
 
+# _dp_tell_new_env <names before> <.env>  - which variables the deploy added, and which of
+# them have no value yet (names only)
+_dp_tell_new_env() {
+    local list new empty text
+    list=$(dp_env_list "$2" | HAVE=$1 awk -F'\t' 'BEGIN { m = split(ENVIRON["HAVE"], h, "\n"); for (i = 1; i <= m; i++) had[h[i]] = 1 } !($1 in had)')
+    [[ -n $list ]] || return 0
+    new=$(cut -f1 <<<"$list" | paste -sd, - | sed 's/,/, /g')
+    empty=$(awk -F'\t' '$2 == "empty" { print $1 }' <<<"$list" | paste -sd, - | sed 's/,/, /g')
+    text="$APP_NAME: new in .env from .env.example: $new"
+    [[ -z $empty ]] || text+=$'\n'"Without a value: $empty"$'\n'"If the app needs them: Deploy > Apps > Edit app, item Edit .env, then deploy again."
+    echo "==> $text"
+    log "deploy: .env of $APP_NAME: added $new"
+    if [[ -n $empty ]]; then dp_notify warn "$text"; else dp_notify ok "$text"; fi
+}
+
 _dp_deploy_run() {
-    local prev ws sha sha7=- rel prevrel prev7 reason logs msg url out rc
+    local env had prev ws sha sha7=- rel prevrel prev7 reason logs msg url out rc
     prev=$(dp_current)
     echo "==> Deploy $APP_NAME ($APP_REPO, branch $APP_BRANCH)"
     dp_compose_version_ok || { _dp_early_fail - "$DP_REASON"; return 1; }
@@ -98,7 +113,9 @@ _dp_deploy_run() {
     dp_on_branch "$ws" || { _dp_early_fail "$sha7" "this commit is not on $APP_BRANCH - not deployed"; return 1; }
 
     echo "==> Copying $sha7 into a new release"
+    env="$(dp_app_dir "$APP_NAME")/.env" had=$(dp_env_list "$env" | cut -f1)
     rel=$(dp_release_new "$ws" "$sha") || { _dp_early_fail "$sha7" "could not copy the code into $(dp_rel_dir)"; return 1; }
+    _dp_tell_new_env "$had" "$env"
     dp_ensure_networks || { _dp_early_fail "$sha7" "$DP_REASON"; return 1; }
     if ! dp_check_compose "$rel"; then
         rm -rf -- "${rel:?}"
