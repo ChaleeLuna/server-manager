@@ -6,7 +6,13 @@
 BAN_DIR="$STATE_DIR/banned"
 SUDOERS_PREFIX="/etc/sudoers.d/server-manager-"
 # sudo ignores files in sudoers.d whose name contains a dot: john.doe -> john_doe
-sudoers_file() { echo "${SUDOERS_PREFIX}${1//./_}"; }
+# server-manager-deploy is the GitHub runner's rule, so a user named deploy gets DEPLOY (no
+# login name has capitals)
+sudoers_file() { local n=${1//./_}; [[ $n != deploy ]] || n=DEPLOY; echo "$SUDOERS_PREFIX$n"; }
+
+# accounts that can only deploy (users/deployuser.sh)
+DEPLOY_GROUP="sm-deploy"
+DU_COMMAND="/usr/local/lib/server-manager/deploy-only"
 
 mkdir -p "$BAN_DIR"
 
@@ -38,8 +44,14 @@ is_expired() {
     local e; e=$(getent shadow "$1" | cut -d: -f8)
     [[ -n $e ]] && (( e <= $(date +%s) / 86400 ))
 }
+# a sudo rule that allows the deploy of named apps and nothing else
+DEPLOY_RULE_RE='^[^[:space:]]+ ALL=\(root\) NOPASSWD: [^ ,]+/server-manager\.sh --deploy [a-z][a-z0-9-]*(, [^ ,]+/server-manager\.sh --deploy [a-z][a-z0-9-]*)*$'
+# sudo_file_admin <file>  - the rule in it makes an admin (the deploy of some apps does not)
+sudo_file_admin() {
+    [[ -f $1 ]] && grep -v '^#' "$1" | grep -qvE "$DEPLOY_RULE_RE"
+}
 is_sudo() {
-    [[ -f "$(sudoers_file "$1")" ]] && return 0
+    sudo_file_admin "$(sudoers_file "$1")" && return 0
     local g
     for g in sudo wheel admin; do
         id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx "$g" && return 0
@@ -47,9 +59,15 @@ is_sudo() {
     return 1
 }
 
+is_deploy_user() {
+    [[ $(getent passwd "$1" | cut -d: -f7) == "$DU_COMMAND" ]] ||
+        id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx "$DEPLOY_GROUP"
+}
+
 user_flags() {
     local f=()
     is_sudo "$1"       && f+=(SUDO)
+    is_deploy_user "$1" && f+=(DEPLOY)
     if is_banned "$1"; then f+=(BANNED)
     else
         is_locked "$1"  && f+=(LOCKED)
@@ -65,6 +83,7 @@ status_legend() {
 STATUS  active  normal account       SUDO     admin (root rights)
         LOCKED  no password login    EXPIRED  past expiry date
         BANNED  banned by this tool  NO-SSH   blocked from SSH
+        DEPLOY  can only deploy the apps chosen for it
 EOF
 }
 
@@ -156,6 +175,7 @@ group_desc() {
         wheel)      echo "ADMIN: members can use sudo / su (RHEL, Arch)" ;;
         admin)      echo "ADMIN: old Ubuntu admin group, gives sudo" ;;
         adm)        echo "Read system logs in /var/log" ;;
+        "$DEPLOY_GROUP") echo "Can only deploy chosen apps over SSH (Add user > Deploy only)" ;;
         docker)     echo "Run Docker without sudo (= root-equivalent!)" ;;
         lxd|incus)  echo "Manage LXD/Incus containers (= root-equivalent!)" ;;
         disk)       echo "Raw access to disks (= root-equivalent!)" ;;
