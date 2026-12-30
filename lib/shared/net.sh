@@ -21,7 +21,7 @@ valid_ip() { # IPv4 / IPv6, optional /CIDR
 
 ufw_installed() { command -v ufw >/dev/null; }
 
-ufw_active()    { ufw_installed && ufw status 2>/dev/null | grep -q '^Status: active'; }
+ufw_active()    { ufw_installed && grep -q '^Status: active' <<<"$(ufw status 2>/dev/null)"; }
 
 f2b_installed() { command -v fail2ban-client >/dev/null; }
 
@@ -48,7 +48,7 @@ listening_ports() {
 port_name() { getent services "$1/$2" 2>/dev/null | awk '{print $1}'; }
 
 firewall_state_for() { # proto port -> allowed / blocked / no firewall
-    if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    if ufw_active; then
         if ufw status 2>/dev/null | awk -v p="$2" -v pr="$1" '$1 == p || $1 == p "/" pr || $1 ~ "^" p "/" {if ($2 ~ /ALLOW/) f = 1} END {exit !f}'; then
             echo "allowed"
         else

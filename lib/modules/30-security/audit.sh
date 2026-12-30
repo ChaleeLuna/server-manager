@@ -16,9 +16,12 @@ sec_mark() { level_mark "$1"; }
 
 # --- individual checks ------------------------------------------------------------
 sec_empty_pw_users() { getent shadow | awk -F: '$2 == "" {print $1}'; }
+# not the rules that belong there: root, deploy users, and the GitHub runner's own rule word
+# for word (any other rule for it is still listed)
 sec_nopasswd_users() {
     grep -rhE '^[[:space:]]*[^#%[:space:]@][^[:space:]]*[[:space:]].*NOPASSWD' /etc/sudoers /etc/sudoers.d 2>/dev/null \
-        | grep -v '^[[:space:]]*Defaults' | grep -vE "$DEPLOY_RULE_RE" | awk '{print $1}' | sort -u
+        | grep -v '^[[:space:]]*Defaults' | grep -vE "$DEPLOY_RULE_RE" \
+        | grep -vxF -f <(dp_sudoers_text) | awk '$1 != "root" {print $1}' | sort -u
 }
 sec_danger_list() { # -> "docker: a,b; lxd: c"
     local g m out=()

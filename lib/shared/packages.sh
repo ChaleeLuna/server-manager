@@ -3,10 +3,14 @@
 #  shared/packages.sh - package updates, security updates, automatic updates, reboot
 # =============================================================================
 
+# The tool runs with pipefail: "cmd | grep -q" is false now and then although it matches, when
+# grep stops reading before a long cmd has written everything. So: read it all, then look.
 autoupd_enabled() {
     case $(pkg_mgr) in
         apt) dpkg -s unattended-upgrades >/dev/null 2>&1 \
-                 && apt-config dump 2>/dev/null | grep -q 'APT::Periodic::Unattended-Upgrade "1"' ;;
+                 && apt-config dump 2>/dev/null | awk '
+                        $1 == "APT::Periodic::Unattended-Upgrade" {on = $2} $1 == "APT::Periodic::Enable" {all = $2}
+                        END {exit !(on != "" && on !~ /^"0?"/ && all !~ /^"0"/)}' ;;
         dnf) systemctl is-enabled dnf-automatic-install.timer >/dev/null 2>&1 \
                  || systemctl is-enabled dnf-automatic.timer >/dev/null 2>&1 ;;
         *)   return 1 ;;
@@ -19,6 +23,7 @@ opt_fix_autoupd() {
             run_visible "Installing unattended-upgrades" env DEBIAN_FRONTEND=noninteractive apt-get install -y unattended-upgrades || return
             cat >/etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 // Managed by server-manager (autoupd)
+APT::Periodic::Enable "1";
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
@@ -31,6 +36,11 @@ EOF
         *) return ;;
     esac
     opt_mark autoupd "automatic security updates"
+    if ! autoupd_enabled; then
+        ui_msg "Automatic updates" "They are still off: another setting wins. Look in:
+$(grep -lsE 'APT::Periodic::(Enable|Unattended-Upgrade)' /etc/apt/apt.conf /etc/apt/apt.conf.d/* | grep -v '/20auto-upgrades$')"
+        return 1
+    fi
     ui_msg "Done" "Security updates now install automatically every day.
 The server is NOT rebooted automatically - Updates shows
 'Reboot needed' when a reboot is due (reboot: Server Settings > Power)."

@@ -230,7 +230,7 @@ opt_fix_journal() {
 }
 
 opt_fix_time() {
-    if ! systemctl list-unit-files 2>/dev/null | grep -qE '^(systemd-timesyncd|chronyd|chrony|ntp|ntpd)\.service'; then
+    if ! grep -qE '^(systemd-timesyncd|chronyd|chrony|ntp|ntpd)\.service' <<<"$(systemctl list-unit-files 2>/dev/null)"; then
         case $(pkg_mgr) in
             apt) run_visible "Installing time sync" apt-get install -y systemd-timesyncd ;;
             dnf) run_visible "Installing time sync" dnf install -y chrony ;;

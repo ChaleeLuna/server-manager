@@ -11,7 +11,7 @@ setup_env() {
     rm -rf /usr/local/lib/server-manager /etc/ssh; mkdir -p /etc/ssh/sshd_config.d
     echo 'Include /etc/ssh/sshd_config.d/*.conf' >/etc/ssh/sshd_config
     source /src/lib/core.sh
-    CONF_DIR=$T/etc STATE_DIR=$T/state LOG_FILE=$T/sm.log TMP_FILE=$T/tmp ADMIN=root
+    CONF_DIR=$T/etc STATE_DIR=$T/state LOG_FILE=$T/sm.log TMP_FILE=$T/tmp ADMIN=root TOOL_OLD_DIRS=$T/state/old-tool-dirs
     mkdir -p "$CONF_DIR" "$STATE_DIR"
     register_module() { :; }
     local f
@@ -124,6 +124,18 @@ test_make_deploy_only_refuses() {
     rm -f "$T/answers"; ANSWERS=$'shop\nno'; user_make_deploy dep; assert_eq "SUDO /bin/bash" "$(user_flags dep) $(getent passwd dep | cut -d: -f7)" "said no: unchanged"
     usermod -g docker dep; user_make_deploy dep; assert_eq 1 $? "primary group docker"; usermod -g dep dep
     rm -f "$T/answers"; ANSWERS=$'shop\nyes'; sudo_write() { return 1; }; user_make_deploy dep; assert_false "failure leaves no sudo" is_sudo dep
+}
+test_audit_knows_the_expected_sudo_rules() {
+    local f=/etc/sudoers.d/smtest-audit d="ALL=(root) NOPASSWD:"
+    dp_sudoers_text >"$DP_SUDOERS"; echo 'root ALL=(ALL) NOPASSWD:ALL' >"$f"
+    assert_eq "" "$(sec_nopasswd_users)" "the runner's own rule, and root"
+    echo "/old/tool" >"$TOOL_OLD_DIRS"; dp_sudoers_text >"$DP_SUDOERS"
+    assert_eq "" "$(sec_nopasswd_users)" "also for the folder the tool was moved from"
+    echo "gh-runner $d /bin/bash" >"$f"; assert_eq gh-runner "$(sec_nopasswd_users)" "the runner with more rights"
+    echo "gh-runner $d /tmp/x/server-manager.sh --deploy *" >"$f"; assert_eq gh-runner "$(sec_nopasswd_users)" "a script in another folder"
+    echo "dep $d $SM_BASE_DIR/server-manager.sh --deploy *" >"$f"; assert_eq dep "$(sec_nopasswd_users)" "another user with the runner's rule"
+    echo 'rooty ALL=(ALL) NOPASSWD: ALL' >"$f"; assert_eq rooty "$(sec_nopasswd_users)" "a name like root"
+    rm "$f"
 }
 test_a_person_is_added_as_before() {
     ANSWERS=$'person\ndep\n\n\nno\nno'; user_add
