@@ -57,7 +57,7 @@ login() { curl -s -D- -o /dev/null -H 'Host: box.tail1.ts.net:9001' -H 'Origin: 
 [[ $(login wrong) == *" 401 "* ]] && ok "wrong password" || no "wrong password"
 COOKIE=$(login 'correct horse 9' | sed -n 's/^Set-Cookie: \([^;]*\).*/\1/p'); check "right password" test -n "$COOKIE"
 systemctl restart server-manager-web; sleep 5
-for f in / /app.css /app.js /icon.svg /icon-180.png /manifest.webmanifest; do curl -sf -o /dev/null -H 'Host: box.tail1.ts.net:9001' "http://127.0.0.1:9001$f" && ok "page $f" || no "page $f"; done
+for f in / /app.css /app.js /icon.svg /icon-180.png /noto-sans-thai.woff2 /manifest.webmanifest; do curl -sf -o /dev/null -H 'Host: box.tail1.ts.net:9001' "http://127.0.0.1:9001$f" && ok "page $f" || no "page $f"; done
 has() { jq -e "$2" <<<"$(get "$1")" >/dev/null; }
 check "live numbers" has /api/live '.cpu >= 0 and .ram_total > 0'
 check "sshd settings are read" has /api/topic/security '.data.ssh.passwords | test("yes|no")'

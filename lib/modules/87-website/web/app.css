@@ -1,5 +1,7 @@
 /* server-manager website: translucent widgets on a pastel wallpaper.
    The wallpaper is one still gradient, so widgets need no blur; only the tab bar has it. */
+/* Thai letters without loops on every device; other letters stay the device's own */
+@font-face{font-family:"Noto Sans Thai";src:url("/noto-sans-thai.woff2") format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0E01-0E5B,U+200C-200D,U+25CC}
 :root{
   color-scheme:light dark;
   --ink:#29284a; --ink2:#53527a; --line:#29284a1f;
@@ -7,8 +9,8 @@
   --good:#176446; --goodbg:#c5efdbcc; --look:#7d4600; --lookbg:#ffe2b8d9; --bad:#a51c43; --badbg:#ffd0dbd9; --mute:#53527a; --mutebg:#e3e2f1cc;
   --cpu:#4f63d2; --ram:#cf6330; --disk:#a04fc8; --swap:#1a8f6b;
   --w1:#cfe3ff; --w2:#ffd9e6; --w3:#d5f3e3; --w4:#ece6ff;
-  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Thai","Noto Sans Thai","Segoe UI",system-ui,sans-serif;
-  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Noto Sans Mono",monospace;
+  --font:"Noto Sans Thai",-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+  --mono:"Noto Sans Thai",ui-monospace,"SF Mono",Menlo,Consolas,"Noto Sans Mono",monospace;
 }
 @media(prefers-color-scheme:dark){:root{
   --ink:#f3f2ff; --ink2:#bdbbe0; --line:#ffffff1f;
