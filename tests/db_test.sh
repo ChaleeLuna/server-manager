@@ -299,12 +299,12 @@ test_entry_flag_runs_backup() {
 # --- Task 5: Google Drive ---------------------------------------------------------------
 _drive_on() { mkdir -p "$CONF_DIR"; printf '[gdrive]\ntype = drive\n' >"$DB_RCLONE_CONF"; }
 test_drive_rejects_bad_token() {
-    ANSWERS='not json'
+    ANSWERS=$'no\nnot json'
     db_drive_connect; assert_eq 1 $? "refused"
     assert_false "no conf" test -f "$DB_RCLONE_CONF"
 }
 test_drive_connect_writes_private_conf() {
-    ANSWERS='{"access_token":"a1","token_type":"Bearer","refresh_token":"r1","expiry":"2026-12-24T10:00:00Z"}'
+    ANSWERS=$'no\n''{"access_token":"a1","token_type":"Bearer","refresh_token":"r1","expiry":"2026-12-24T10:00:00Z"}'
     db_drive_connect; assert_eq 0 $? "connected"
     assert_eq 600 "$(stat -c %a "$DB_RCLONE_CONF")" "mode"
     assert_true "remote" grep -q '^\[gdrive\]' "$DB_RCLONE_CONF"
@@ -312,9 +312,26 @@ test_drive_connect_writes_private_conf() {
     assert_true "own config" grep -q -- "--config $DB_RCLONE_CONF" "$T/rclone.log"
 }
 test_drive_connect_test_fails_removes_conf() {
-    ANSWERS='{"access_token":"a1","refresh_token":"r1"}'; RCLONE_RC=1
+    ANSWERS=$'no\n''{"access_token":"a1","refresh_token":"r1"}'; RCLONE_RC=1
     db_drive_connect; assert_eq 1 $? "failed"
     assert_false "conf removed" test -f "$DB_RCLONE_CONF"
+}
+test_drive_connect_with_own_client() {
+    ui_password() { ui_input "$@"; }
+    ANSWERS=$'yes\nwrong\n12-ab.apps.googleusercontent.com \nGOCSPX-abc_DEF123\n{"access_token":"a1","refresh_token":"r1","expiry":"2099-12-24T10:00:00Z","expires_in":3599}'
+    assert_true "connected" db_drive_connect; local c; c=$(cat "$DB_RCLONE_CONF")
+    assert_contains "$c" "client_id = 12-ab.apps.googleusercontent.com" "id"; assert_contains "$c" "client_secret = GOCSPX-abc_DEF123" "secret"
+    assert_contains "$c" 'token = {"access_token":"a1","refresh_token":"r1","expiry":"2000-01-01T00:00:00Z"}' "has to be renewed in the test"
+    assert_not_contains "$(cat "$T/ui.log" "$LOG_FILE" "$T/rclone.log")" "GOCSPX-abc" "secret not shown"
+}
+test_drive_says_why() {
+    _drive_on; db_load; echo old >>"$DB_RCLONE_CONF"
+    _rclone_reply() { echo "couldn't fetch token: unauthorized_client: Unauthorized" >&2; return 1; }
+    ANSWERS=$'no\n{"access_token":"a1","refresh_token":"r1"}'; assert_false "refused" db_drive_connect
+    assert_contains "$(cat "$T/ui.log")" "does not belong to this token" "reason"; assert_contains "$(cat "$DB_RCLONE_CONF")" "old" "the old one stays"
+    _rclone_reply() { echo 'invalid_grant: maybe token expired?' >&2; return 1; }
+    assert_false "test" db_drive_test; assert_contains "$(cat "$T/ui.log")" "login has ended" "test says it"
+    echo x >"$T/f.dump"; db_drive_upload "$T/f.dump"; assert_contains "$DB_DRIVE_ERROR" "login has ended" "and the backup"
 }
 test_drive_upload_verifies_size() {
     db_load; echo abc >"$T/f.dump"
@@ -549,7 +566,7 @@ test_upgrade_refuses_other_variant() {
 }
 test_drive_bad_token_keeps_working_conf() {
     _drive_on; local before; before=$(cat "$DB_RCLONE_CONF")
-    ANSWERS='{"access_token":"a1","refresh_token":"r1"}'; RCLONE_RC=1
+    ANSWERS=$'no\n''{"access_token":"a1","refresh_token":"r1"}'; RCLONE_RC=1
     db_drive_connect; assert_eq 1 $? "failed"
     assert_eq "$before" "$(cat "$DB_RCLONE_CONF" 2>/dev/null)" "old connection kept"
 }

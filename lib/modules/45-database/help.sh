@@ -39,8 +39,11 @@ BACKUPS
 GOOGLE DRIVE
   The server has no browser, so the login happens on your computer:
     1. install rclone (https://rclone.org/downloads/)
-    2. run:  rclone authorize "drive"
+    2. run the command that Connect Google Drive shows
     3. paste the line it prints into: Google Drive > Connect Google Drive
+  Does the login end again and again? Use your own Google client ID
+  (Connect asks for it) and publish the app in Google Cloud: while it
+  is in Testing, Google ends every login after 7 days.
   Copies go to the folder $DB_DRIVE_DIR (not encrypted),
   one folder per app:  <app>/<app>-2026-12-30-03-00-00.dump
   A database without an app has a folder with its own name; the users
