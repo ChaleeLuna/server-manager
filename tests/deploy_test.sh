@@ -453,6 +453,71 @@ test_deploy_masks_secrets() {
     assert_not_contains "$out$(cat "$T/tg.log" "$STATE_DIR/deploy-shop.log")" supersecret99 "masked everywhere"
     assert_contains "$(cat "$T/tg.log")" "key=***" "masked line kept"
 }
+test_deploy_build_error_goes_to_telegram() {
+    _deployable shop; _prev_release
+    dp_build() { printf '%s\n' '#1 noise' '------' ' > [build 4/4] RUN npm run build:' "0.5 src/a.ts(3,1): error TS2304: Cannot find name 'x' <T>" '------' 'failed to solve: exit code: 2'; return 1; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "error TS2304: Cannot find name 'x'" "the reason"
+    assert_contains "$(cat "$T/tg.log")" "failed to solve: exit code: 2" "the end"
+    assert_not_contains "$(cat "$T/tg.log")" "#1 noise" "only the error"
+    assert_contains "$(cat "$T/tg.log")" "Logs > Failed deploys" "where the rest is"
+}
+test_deploy_service_error_goes_to_telegram() {
+    _deployable shop; HEALTH=fail
+    dp_service_logs() { local i; for i in {1..50}; do echo "line $i"; done; printf '%s\n' boom boom boom; }
+    dp_deploy shop >"$T/out"
+    assert_contains "$(cat "$T/tg.log")" "line 50" "newest lines"; assert_not_contains "$(cat "$T/tg.log")" "line 30" "not all"
+    assert_eq 1 "$(grep -c boom "$T/tg.log")" "a repeated line once"
+    assert_contains "$(cat "$STATE_DIR"/deploy-errors/shop/*.log)" "line 1" "all of them in the kept log"
+}
+test_deploy_up_error_goes_to_telegram() {
+    _deployable shop; dp_up() { echo "Bind for 127.0.0.1:18000 failed: port is already allocated"; return 1; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "port is already allocated" "docker's reason"
+}
+test_deploy_keeps_failed_logs() {
+    _deployable shop; HEALTH=fail; mkdir -p "$DP_ERRORS/shop"
+    local i; for i in {10..21}; do echo old >"$DP_ERRORS/shop/202601$i-000000.log"; done
+    dp_deploy shop >"$T/out"
+    assert_eq 10 "$(dp_error_logs shop | wc -l)" "ten kept"
+    assert_contains "$(cat "$DP_ERRORS/shop/$(dp_error_logs shop | head -n1)")" "FAILED: service web exited" "the new one"
+    assert_eq 600 "$(stat -c %a "$DP_ERRORS/shop/$(dp_error_logs shop | head -n1)")" "private"
+    HEALTH=ok; dp_deploy shop >"$T/out"; assert_eq 10 "$(dp_error_logs shop | wc -l)" "a good deploy adds none"
+}
+test_deploy_error_masks_before_cutting() {
+    _deployable shop; echo 'API_KEY=supersecret99' >"$DP_APPS_DIR/shop/.env"; HEALTH=fail
+    dp_service_logs() { printf '%0195d supersecret99\n' 0; }
+    dp_deploy shop >"$T/out"
+    assert_not_contains "$(cat "$T/out" "$T/tg.log" "$DP_ERRORS"/shop/*)" "super" "no part of it"
+}
+test_deploy_excerpt_fits_telegram() {
+    _app private; local i out
+    out=$(for i in {1..30}; do printf "$i%0300d\n" 0 | tr 0 '<'; done | _dp_excerpt 30 | tg_html)
+    assert_true "not empty" test -n "$out"; assert_true "short enough" test "${#out}" -le 3300
+    out=$(printf 'x%.0s' {1..199}; echo 'ผิดพลาด'); out=$(_dp_excerpt <<<"$out")
+    assert_eq "$out" "$(iconv -f UTF-8 -t UTF-8 <<<"$out" 2>/dev/null)" "no half letters"
+}
+test_deploy_says_when_telegram_is_off() {
+    _deployable shop; HEALTH=fail; tg_load() { return 1; }
+    dp_deploy shop >"$T/out"; assert_contains "$(cat "$T/out")" "Telegram is not set up" "said"
+}
+test_health_names_the_slow_service() {
+    _app private; _docker_reply() { [[ $1 == ps ]] && printf 'api|running|Up 1 second (health: starting)\nweb|running|Up 1 second\n'; return 0; }
+    assert_false fails dp_health_wait /rel; assert_eq api "$DP_BAD_SERVICE" "its log is the one to read"
+}
+test_rollback_failure_keeps_its_log() {
+    _deployable shop; HEALTH=fail; mkdir -p "$DP_SRV/shop/releases/20260101-000000-1111111"
+    dp_service_logs() { echo "old one is broken too"; }
+    dp_rollback shop 20260101-000000-1111111 >"$T/out"; assert_eq 1 $? "fails"
+    assert_contains "$(cat "$T/tg.log")" "old one is broken too" "telegram"
+    assert_contains "$(cat "$DP_ERRORS"/shop/*.log)" "old one is broken too" "kept"
+}
+test_failed_deploys_menu() {
+    _mkapp shop none "" 3000; ANSWERS=$'20260102-030405.log\n<cancel>'; mkdir -p "$DP_ERRORS/shop"
+    dp_failed_menu shop; assert_contains "$(cat "$T/ui.log")" "No failed deploy" "none yet"
+    printf 'FAILED: build failed\nwhole output\n' >"$DP_ERRORS/shop/20260102-030405.log"
+    dp_failed_menu shop; assert_contains "$(cat "$T/ui.log")" "whole output" "shown"
+}
 test_deploy_online_failure_is_reported() {
     _deployable shop; dp_online() { DP_REASON="tailscale serve failed: x"; return 1; }
     assert_false fails dp_deploy shop

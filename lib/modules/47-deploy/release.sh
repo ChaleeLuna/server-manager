@@ -114,10 +114,10 @@ dp_http_ok() {
 # or done with exit 0, then the app's port answers; DP_WAIT seconds in all.
 # 1 + DP_REASON (+ DP_BAD_SERVICE) otherwise.
 dp_health_wait() {
-    local end=$(( SECONDS + DP_WAIT )) lines s state status code ready
+    local end=$(( SECONDS + DP_WAIT )) lines s state status code ready slow
     DP_REASON="" DP_BAD_SERVICE=""
     while :; do
-        ready=1
+        ready=1 slow=""
         lines=$(docker ps -a --filter "label=com.docker.compose.project=sm-$APP_NAME" \
                 --format '{{.Label "com.docker.compose.service"}}|{{.State}}|{{.Status}}' 2>/dev/null)
         [[ -n $lines ]] || ready=""
@@ -131,14 +131,14 @@ dp_health_wait() {
             elif [[ $status == *"(unhealthy)"* ]]; then
                 DP_REASON="service $s is unhealthy"; DP_BAD_SERVICE=$s; return 1
             elif [[ $state != running || $status == *"health: starting"* ]]; then
-                ready=""
+                ready="" slow=$s
             fi
         done <<<"$lines"
         if [[ -n $ready ]] && ! _dp_restarted; then return 1; fi
         if [[ -n $ready ]] && dp_http_ok; then return 0; fi
         if (( SECONDS >= end )); then
             if [[ -n $ready ]]; then DP_REASON="no answer on port $APP_LOCAL_PORT$APP_HEALTH_PATH"; DP_BAD_SERVICE=$APP_SERVICE
-            else DP_REASON="not ready after $DP_WAIT s"; fi
+            else DP_REASON="not ready after $DP_WAIT s"; DP_BAD_SERVICE=$slow; fi
             return 1
         fi
         sleep "${DP_POLL:-3}"; (( DP_POLL )) || sleep 0.1
@@ -156,4 +156,5 @@ _dp_restarted() {
     return 0
 }
 
-dp_service_logs() { dp_compose "$1" logs --no-color --tail 5 "$2" 2>&1 | tail -n 5; }
+# dp_service_logs <release> [service]  - without a service: of all of them
+dp_service_logs() { dp_compose "$1" logs --no-color --tail 200 ${2:+"$2"} 2>&1; }
