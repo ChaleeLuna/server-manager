@@ -409,6 +409,12 @@ test_restore_todo_names_the_website() {
     echo WB_PORT=9001 >"$CONF_DIR/web.conf"
     assert_contains "$(sb_todo_text "")" "Website > Turn on" "to do"
 }
+test_drive_backups_on_the_page() {
+    db_drive_ready() { return 0; }; timeout() { return 0; }; db_load
+    db_rclone() { [[ $* == *"lsf -R"* ]] && printf '%s\n' 'shop_2026-12-01_0300.dump|7' 'shop-web/shop-web-2026-12-30-03-00-00.dump|9' '_roles/_roles-2026-12-30-03-00-00.sql|2'; return 0; }
+    assert_eq "shop-web-2026-12-30-03-00-00.dump 9,shop_2026-12-01_0300.dump 7" \
+        "$(wb_t_drive | jq -r '.db | map("\(.name) \(.bytes)") | join(",")')" "old and new names, newest first"
+}
 test_change_account() {
     _ready_server; ANSWERS=yes; wb_on; rm "$T/answers"; ANSWERS=$'bad name\n'; wb_account
     assert_contains "$(cat "$CONF_DIR/web.conf")" "WB_OWNER=me@example.com" "bad name refused"

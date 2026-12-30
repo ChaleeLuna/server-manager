@@ -323,10 +323,62 @@ test_drive_upload_verifies_size() {
 }
 test_drive_trim_keeps_newest() {
     db_load; DB_KEEP_DRIVE=2
-    _rclone_reply() { [[ $* == *"lsf --format p"* ]] && printf '%s\n' shop_2026-12-01_0300.dump shop_2026-12-02_0300.dump shop_2026-12-03_0300.dump other_2026-12-01_0300.dump; return 0; }
+    _rclone_reply() { [[ $* == *"lsf -R"* ]] && printf '%s|5\n' shop_2026-12-01_0300.dump shop_2026-12-02_0300.dump shop_2026-12-03_0300.dump other_2026-12-01_0300.dump; return 0; }
     db_drive_trim
     assert_true "oldest shop deleted" grep -q "deletefile --drive-use-trash=false gdrive:$DB_DRIVE_DIR/shop_2026-12-01_0300.dump" "$T/rclone.log"
     assert_eq 1 "$(grep -c deletefile "$T/rclone.log")" "only one deleted"
+}
+# a folder plays Google Drive: the same calls, real files
+_fake_drive() {
+    _drive_on; db_load; G=$T/gdrive; DP_APPS_DIR=$CONF_DIR/apps
+    mkdir -p "$G/$DB_DRIVE_DIR" "$DP_APPS_DIR/shop-web"; echo "APP_DB=shop_web" >"$DP_APPS_DIR/shop-web/app.conf"
+    _rclone_reply() {
+        shift 2; local c=$1 a=() x; shift
+        for x in "$@"; do [[ $x == gdrive:* ]] && x=$G/${x#gdrive:}; a+=("$x"); done
+        case $c in
+            copyto) mkdir -p "$(dirname "${a[-1]}")"; cp "${a[-2]}" "${a[-1]}" ;;
+            moveto) mkdir -p "$(dirname "${a[-1]}")"; mv -n "${a[-2]}" "${a[-1]}" ;;
+            deletefile) rm "${a[-1]}" ;;
+            lsf) [[ -e ${a[-1]} ]] || return 3
+                 if [[ $1 == -R ]]; then find "${a[-1]}" -maxdepth 2 -type f -printf '%P|%s\n'; else stat -c '%s;x' "${a[-1]}"; fi ;;
+        esac
+    }
+}
+_on_drive() { ( cd "$G/$DB_DRIVE_DIR" && find . -type f | sed 's|^\./||' | sort | paste -sd' ' - ); }
+test_drive_names() {
+    _fake_drive
+    assert_eq "shop-web/shop-web-2026-12-30-03-04-05.dump" "$(db_drive_path shop_web_2026-12-30_030405.dump)" "the app's name"
+    assert_eq "shop_old/shop_old-2026-12-30-03-04-00.dump" "$(db_drive_path shop_old_2026-12-30_0304.dump)" "no app, old time"
+    assert_eq "_roles/_roles-2026-12-30-03-04-05.sql" "$(db_drive_path _roles_2026-12-30_030405.sql)" "users"
+    assert_eq "server-manager/$(hostname)/postgres" "$DB_DRIVE_DIR" "folder of this server"
+}
+test_drive_backup_uses_folders() {
+    _fake_drive; _fake_pg; DB_LIST="shop_web"; echo old >"$G/$DB_DRIVE_DIR/shop_web_2026-12-01_0300.dump"
+    db_backup_run; assert_eq 0 $? "ok"
+    assert_eq "3 0" "$(_on_drive | tr ' ' '\n' | grep -cE '^(shop-web/shop-web|_roles/_roles)-[0-9]{4}(-[0-9]{2}){5}\.(dump|sql)$') $(ls -p "$G/$DB_DRIVE_DIR" | grep -vc /)" "all in folders, the old one too"
+}
+test_drive_both_layouts_count_together() {
+    _fake_drive; local d=$G/$DB_DRIVE_DIR f; DB_KEEP_DRIVE=2; mkdir -p "$d/shop-web" "$d/shop_web" "$d/shop"
+    echo 1 >"$d/shop_web_2026-12-01_0300.dump"; echo 22 >"$d/shop_web_2026-12-02_030000.dump"
+    echo 333 >"$d/shop_web/shop_web-2026-12-03-03-00-00.dump"; echo 4444 >"$d/shop-web/shop-web-2026-12-04-03-00-00.dump"
+    echo x >"$d/shop/shop-2026-11-01-03-00-00.dump"; echo mine >"$d/shop/notes.txt"; echo mine >"$d/holiday_2026.jpg"
+    assert_eq "shop_web_2026-12-04_030000.dump shop_web_2026-12-03_030000.dump shop_web_2026-12-02_030000.dump shop_web_2026-12-01_0300.dump shop_2026-11-01_030000.dump" "$(db_drive_list | paste -sd' ' -)" "newest first, names as here"
+    for f in "04_030000 4444" "03_030000 333" "02_030000 22" "01_0300 1"; do
+        db_drive_get "shop_web_2026-12-${f% *}.dump" "$T/got"; assert_eq "${f#* }" "$(cat "$T/got")" "get $f"
+    done
+    assert_false "unknown" db_drive_get shop_web_2020-01-01_000000.dump "$T/none"
+    db_drive_trim
+    assert_eq "holiday_2026.jpg shop-web/shop-web-2026-12-04-03-00-00.dump shop/notes.txt shop/shop-2026-11-01-03-00-00.dump shop_web/shop_web-2026-12-03-03-00-00.dump" "$(_on_drive)" "two newest kept, other files untouched"
+}
+test_drive_tidy_is_safe() {
+    _fake_drive; local d=$G/$DB_DRIVE_DIR; echo a >"$d/a_2026-12-01_0300.dump"; echo b >"$d/b_2026-12-02_0300.dump"; echo mine >"$d/my.txt"
+    eval "_real$(declare -f _rclone_reply)"; _rclone_reply() { [[ $3 == moveto ]] && return 1; _real_rclone_reply "$@"; }
+    db_drive_tidy; assert_eq 1 "$(grep -c moveto "$T/rclone.log")" "stops at the first problem"
+    assert_eq "b_2026-12-02_0300.dump a_2026-12-01_0300.dump" "$(db_drive_list | paste -sd' ' -)" "still found"
+    _rclone_reply() { _real_rclone_reply "$@"; }
+    db_drive_tidy; assert_eq "a/a-2026-12-01-03-00-00.dump b/b-2026-12-02-03-00-00.dump my.txt" "$(_on_drive)" "moved"
+    : >"$T/rclone.log"; db_drive_tidy; assert_false "nothing left to do" grep -q moveto "$T/rclone.log"
+    _rclone_reply() { return 1; }; assert_false "no answer" db_drive_trim; assert_false "nothing deleted" grep -q deletefile "$T/rclone.log"
 }
 test_backup_with_drive_ok_message() {
     _fake_pg; DB_LIST="shop"; _drive_on
@@ -510,7 +562,7 @@ test_user_db_not_open_to_everyone() {
 }
 test_drive_trim_skips_trash() {
     db_load; DB_KEEP_DRIVE=1
-    _rclone_reply() { [[ $* == *"lsf --format p"* ]] && printf '%s\n' a_2026-12-01_0300.dump a_2026-12-02_0300.dump; return 0; }
+    _rclone_reply() { [[ $* == *"lsf -R"* ]] && printf '%s|5\n' a_2026-12-01_0300.dump a_2026-12-02_0300.dump; return 0; }
     db_drive_trim
     assert_true "no trash" grep -q -- "--drive-use-trash=false" "$T/rclone.log"
 }

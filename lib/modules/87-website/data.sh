@@ -222,7 +222,7 @@ wb_t_drive() {
     local on db='[]' sv='[]' reach=false; on=$(_wb_01 db_drive_ready)
     if [[ $on == true ]] && timeout 15 rclone --config "$DB_RCLONE_CONF" lsd gdrive: >/dev/null 2>&1; then
         reach=true
-        db=$(_wb_drive "$DB_DRIVE_DIR" '[.]dump$'); sv=$(_wb_drive "$(sb_drive_dir)" '[.]gpg$')
+        db=$(db_drive_index | awk -F'|' '$3 == "dump" {sub(/.*\//, "", $5); print $5 "\t" $4}' | head -n 100 | _wb_rows name bytes:n); sv=$(_wb_drive "$(sb_drive_dir)" '[.]gpg$')
     fi
     jq -n --argjson connected "$on" --argjson reachable "$reach" --argjson db "${db:-[]}" --argjson server "${sv:-[]}" '$ARGS.named'
 }

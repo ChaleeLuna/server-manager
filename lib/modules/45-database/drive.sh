@@ -68,17 +68,46 @@ db_drive_test() {
 
 db_drive_disconnect() { rm -f "$DB_RCLONE_CONF"; log "database: Google Drive disconnected"; }
 
+# On Drive each database has its own folder, named after its app:
+#   $DB_DRIVE_DIR/shop-web/shop-web-2026-12-30-03-00-00.dump      (here: shop_web_2026-12-30_030000.dump)
+# Versions before 1.17 put every file straight into $DB_DRIVE_DIR under its name from here.
+# Both are read; db_drive_tidy moves the old ones.
+
+# db_drive_folder <db>  - the app's name when an app uses it (shop_web -> shop-web), else its own
+db_drive_folder() {
+    local a=${1//_/-}
+    if grep -qsxF "APP_DB=$1" "${DP_APPS_DIR:-/nonexistent}/$a/app.conf"; then echo "$a"; else echo "$1"; fi
+}
+
+# db_drive_path <name here>  - its path below $DB_DRIVE_DIR
+db_drive_path() {
+    local re="^(.+)_([0-9]{4}-[0-9]{2}-[0-9]{2})_([0-9]{2})([0-9]{2})([0-9]{2})?\.(dump|sql)$" n
+    [[ $1 =~ $re ]] || { echo "$1"; return; }
+    n=$(db_drive_folder "${BASH_REMATCH[1]}")
+    echo "$n/$n-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}-${BASH_REMATCH[4]}-${BASH_REMATCH[5]:-00}.${BASH_REMATCH[6]}"
+}
+
+# db_drive_index  - "<db>|<stamp>|<dump or sql>|<bytes>|<path>" per backup on Drive, newest
+# first; 1 = Drive could not be read
+db_drive_index() {
+    local list
+    list=$(db_rclone lsf -R --max-depth 2 --files-only --format ps --separator '|' "gdrive:$DB_DRIVE_DIR" 2>/dev/null) || return 1
+    sed -nE -e 's#^(([a-z0-9_-]+)/\2-([0-9]{4}-[0-9]{2}-[0-9]{2})-([0-9]{2})-([0-9]{2})-([0-9]{2})\.(dump|sql))\|([0-9]+)$#\2|\3_\4\5\6|\7|\8|\1#p' \
+            -e "s#^(([a-z0-9_]+)_(${DB_STAMP_RE})\.(dump|sql))\|([0-9]+)\$#\2|\3|\4|\5|\1#p" <<<"$list" |
+        awk -F'|' -v OFS='|' '{gsub(/-/, "_", $1); print}' | sort -t'|' -k2,2r -k1,1
+}
+
 # db_drive_upload <file...>  - copies, then checks each file is there with the same size
 db_drive_upload() {
-    local f name want got
+    local f name to want got
     DB_DRIVE_ERROR=""
     for f in "$@"; do
-        name=${f##*/}
-        if ! db_rclone copy "$f" "gdrive:$DB_DRIVE_DIR" >/dev/null 2>&1; then
+        name=${f##*/} to="gdrive:$DB_DRIVE_DIR/$(db_drive_path "${f##*/}")"
+        if ! db_rclone copyto "$f" "$to" >/dev/null 2>&1; then
             DB_DRIVE_ERROR="could not copy $name"; log "FAIL database: drive copy $name"; return 1
         fi
         want=$(stat -c %s "$f")
-        got=$(db_rclone lsf --format sp "gdrive:$DB_DRIVE_DIR/$name" 2>/dev/null | head -n1 | cut -d';' -f1)
+        got=$(db_rclone lsf --format sp "$to" 2>/dev/null | head -n1 | cut -d';' -f1)
         if [[ $got != "$want" ]]; then
             DB_DRIVE_ERROR="$name is not complete on Drive"; log "FAIL database: drive check $name"; return 1
         fi
@@ -89,17 +118,33 @@ db_drive_upload() {
 
 # db_drive_trim  - keeps the newest DB_KEEP_DRIVE copies of each database (and roles)
 db_drive_trim() {
-    local list key f
-    list=$(db_rclone lsf --format p --files-only "gdrive:$DB_DRIVE_DIR" 2>/dev/null) || return 1
-    for key in $(sed -nE "s/^(.+)_${DB_STAMP_RE}\.(dump|sql)$/\1/p" <<<"$list" | sort -u); do
-        grep -E "^${key}_${DB_STAMP_RE}\.(dump|sql)$" <<<"$list" | sort -r | tail -n +$(( DB_KEEP_DRIVE + 1 )) |
-            while read -r f; do db_rclone deletefile --drive-use-trash=false "gdrive:$DB_DRIVE_DIR/$f" >/dev/null 2>&1; done
-    done
+    local list p
+    list=$(db_drive_index) || return 1
+    awk -F'|' -v keep="$DB_KEEP_DRIVE" 'NF && ++n[$1 "|" $3] > keep {print $5}' <<<"$list" |
+        while IFS= read -r p; do db_rclone deletefile --drive-use-trash=false "gdrive:$DB_DRIVE_DIR/$p" </dev/null >/dev/null 2>&1; done
 }
 
-# for Restore
-db_drive_list() {
-    db_rclone lsf --format p --files-only "gdrive:$DB_DRIVE_DIR" 2>/dev/null |
-        sed -nE "s/^(.+)_(${DB_STAMP_RE})\.dump$/\2 &/p" | sort -r | cut -d' ' -f2
+# db_drive_tidy  - moves files with an old name into their folder (Drive renames them, nothing
+# is copied). At most 100 per run and stops at the first problem: the next backup goes on, and
+# a file that was not moved is still listed, counted and restored.
+db_drive_tidy() {
+    local list db stamp ext size p n=0
+    list=$(db_drive_index) || return 1
+    while IFS='|' read -r db stamp ext size p; do
+        [[ -n $p && $p != */* ]] || continue
+        (( n < 100 )) || break
+        db_rclone moveto --ignore-existing "gdrive:$DB_DRIVE_DIR/$p" "gdrive:$DB_DRIVE_DIR/$(db_drive_path "$p")" </dev/null >/dev/null 2>&1 ||
+            { log "FAIL database: drive move $p"; break; }
+        n=$(( n + 1 ))
+    done <<<"$list"
+    (( n == 0 )) || log "database: moved $n older backup(s) on Google Drive into their folders"
+    return 0
 }
-db_drive_get()  { db_rclone copyto "gdrive:$DB_DRIVE_DIR/$1" "$2" >/dev/null 2>&1 && [[ -s $2 ]]; }
+
+# for Restore: names as they are on this server, newest first
+db_drive_list() { db_drive_index | awk -F'|' '$3 == "dump" {print $1 "_" $2 ".dump"}'; }
+db_drive_get() {
+    local p
+    p=$(db_drive_index | awk -F'|' -v n="$1" '!p && $1 "_" $2 "." $3 == n {p = $5} END {print p}')
+    [[ -n $p ]] && db_rclone copyto "gdrive:$DB_DRIVE_DIR/$p" "$2" >/dev/null 2>&1 && [[ -s $2 ]]
+}
