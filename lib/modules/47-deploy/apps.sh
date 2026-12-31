@@ -41,7 +41,7 @@ _dp_host_free() {
 # _dp_ask_mode  - sets APP_MODE (+ APP_HOST / APP_TS_PORT); 1 = cancelled
 _dp_ask_mode() {
     local m
-    m=$(ui_menu "Mode" "How should people reach $APP_NAME?" \
+    m=$(ui_menu "Mode" "How should people reach ${DP_ASK_NAME:-$APP_NAME}?" \
         public  "public - on the internet through Cloudflare Tunnel" \
         private "private - only in your tailnet through Tailscale" \
         none    "none - runs, reachable only on this server") || return 1
@@ -63,6 +63,37 @@ Until you have a domain, use: Deploy > Cloudflare > Quick test link
         *) return 1 ;;
     esac
     APP_MODE=$m
+}
+
+# _dp_ask_modes  - _dp_ask_mode for every frontend of the loaded app; 1 = cancelled
+_dp_ask_modes() {
+    local s line
+    (( ${#APP_SITES[@]} )) || { _dp_ask_mode; return; }
+    for s in $(dp_site_list | cut -d'|' -f1); do line=$(_dp_ask_site "$s") && dp_site_set "$line" || return 1; done
+}
+
+# _dp_ask_site <service>  - asks the mode of one frontend, prints its new line
+_dp_ask_site() (
+    main=$APP_SERVICE
+    dp_site_use "$1" || exit 1
+    (( ${#APP_SITES[@]} == 0 )) || DP_ASK_NAME="$APP_NAME - $1"
+    [[ $1 == "$main" ]] || DP_ASK_HOST="$1-$APP_NAME"
+    _dp_ask_mode && dp_site_list | head -n1
+)
+
+# _dp_local_ports  - a free port on 127.0.0.1 for each frontend that has none
+_dp_local_ports() {
+    local l
+    APP_LOCAL_PORT=$(dp_free_port 18000)
+    for l in "${APP_SITES[@]}"; do
+        [[ $(cut -d'|' -f6 <<<"$l") ]] || dp_site_set "$(awk -F'|' -v OFS='|' -v p="$(dp_free_port 18000)" '{$6 = p; print}' <<<"$l")"
+    done
+}
+
+# dp_template_fill <template repo>  - the settings every repo made from it starts with
+dp_template_fill() {
+    APP_SERVICE=frontend APP_PORT=8080 APP_HEALTH_PATH=/api/health APP_SITES=()
+    if [[ $1 == */web-app-template-multi ]]; then APP_SERVICE=web APP_SITES=("admin|8080|none||||/api/health"); fi
 }
 
 # _dp_link_db  - database + user for the loaded app, DATABASE_URL into its .env
@@ -160,8 +191,8 @@ _dp_add_app() {
 
 # _dp_add_finish  - the questions every new app gets (mode, database, runner); saves it
 _dp_add_finish() {
-    _dp_ask_mode || return 1
-    APP_LOCAL_PORT=$(dp_free_port 18000)
+    _dp_ask_modes || return 1
+    _dp_local_ports
     if ui_yesno "Database" "Create a PostgreSQL database and user for $APP_NAME?
 DATABASE_URL is then put in the app's .env."; then
         _dp_link_db || { ui_msg "Database" "No database was made, so the app was not added."; return 1; }
@@ -178,7 +209,7 @@ _dp_template_repo() { dp_valid_repo "$1" && _dp_new_name "${1#*/}"; }
 # _dp_add_from_template  - a repo made from repository-template: only the repo is asked,
 # its name is the app's name (the template's workflow uses it too)
 _dp_add_from_template() {
-    local t="Add app" text DP_ITEMS=() DP_GH_REPOS=""
+    local t="Add app" text from DP_ITEMS=() DP_GH_REPOS=""
     _dp_docker_ok || return 1
     dp_app_defaults
     _dp_gh_open "$t" "the repo" dp_gh_repos || return 1
@@ -191,7 +222,9 @@ _dp_add_from_template() {
         "Write it as owner/name, e.g. me/shop. The repo's name becomes the app's name:
 small letters, digits and -, starting with a letter (at most 31)." "${DP_ITEMS[@]}") || return 1
     APP_NAME=${APP_REPO#*/}
-    APP_SERVICE=frontend APP_PORT=8080 APP_HEALTH_PATH=/api/health
+    from=$(awk -F'\t' -v r="$APP_REPO" '$1 == r {print $4; exit}' <<<"$DP_GH_REPOS")
+    _dp_from_our_template "$from" || from=$(_dp_pick_template "$t" "Which template was $APP_REPO made from?") || return 1
+    dp_template_fill "$from"
     _dp_add_finish || return 1
     text="$APP_NAME is ready. The repo already holds its workflow.
 With the runner installed, a push to $APP_BRANCH deploys it (a push already
@@ -229,10 +262,12 @@ _dp_edit_branch() {
 }
 
 dp_edit_app() {
-    local app=$1 c v om oh ot DP_ITEMS=() DP_SRC=""
+    local app=$1 c v om oh ot labelled DP_ITEMS=() DP_SRC=""
     while :; do
         dp_app_load "$app" || return 1
-        c=$(UI_NOTAGS=1 ui_menu "App: $app" "$APP_REPO ($APP_BRANCH)   $APP_MODE   $(dp_url)
+        labelled=""; dp_labelled && labelled=1
+        v="   $APP_MODE   $(dp_url)"; (( ${#APP_SITES[@]} == 0 )) || v=$'\n'"$(dp_urls)"
+        c=$(UI_NOTAGS=1 ui_menu "App: $app" "$APP_REPO ($APP_BRANCH)$v
 runner: $(dp_runner_state "$app")" \
             branch   "Branch - now: $APP_BRANCH" \
             service  "Service and port - now: $APP_SERVICE:$APP_PORT" \
@@ -242,6 +277,12 @@ runner: $(dp_runner_state "$app")" \
             db       "Database - ${APP_DB:-none}; make one and add DATABASE_URL" \
             runner   "Runner - install, reinstall or remove the runner" \
             workflow "Show workflow - the file to put in the repo") || return 0
+        if [[ -n $labelled && ( $c == service || $c == health ) ]]; then
+            ui_msg "App: $app" "The repo decides this: $APP_COMPOSE gives each frontend a label with
+its port and health path, e.g. server-manager.frontend: \"8080/api/health\".
+Change it there and push."
+            continue
+        fi
         case $c in
             branch)
                 v=$(_dp_edit_branch) || continue
@@ -253,6 +294,13 @@ runner: $(dp_runner_state "$app")" \
                 dp_online || ui_msg "Online" "Could not update the address: $DP_REASON"
                 _dp_after_change ;;
             mode)
+                if [[ -n $labelled ]]; then
+                    v=$(_dp_pick_site "Mode and hostname") && v=$(_dp_ask_site "$v") || continue
+                    IFS='|' read -r v _ om oh ot _ <<<"$v"
+                    run_visible "Changing $v of $app to $om" dp_site_change_mode "$app" "$v" "$om" "$oh" "$ot" ||
+                        ui_msg "Online" "$DP_REASON"
+                    continue
+                fi
                 om=$APP_MODE oh=$APP_HOST ot=$APP_TS_PORT
                 _dp_ask_mode || continue
                 dp_app_save
@@ -297,8 +345,7 @@ $addr" || return 1
         ui_yesno "Remove app" "Also delete the app's Docker volumes (its stored data)?" && vols=-v
         dp_compose "$(dp_rel_dir)/$cur" down $vols >/dev/null 2>&1
     fi
-    dp_quick_stop "$app"
-    for s in "${APP_SITES[@]}"; do dp_quick_stop "$app" "${s%%|*}"; done
+    dp_quick_stop_all "$app"
     dp_runner_remove "$app"
     rm -rf -- "${DP_APPS_DIR:?}/${app:?}" "${DP_SRV:?}/${app:?}" "${DP_ERRORS:?}/${app:?}"
     for s in "${sites[@]}"; do

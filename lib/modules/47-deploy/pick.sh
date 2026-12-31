@@ -120,22 +120,37 @@ _dp_ask_zone() {
 }
 
 _dp_ask_host() {
-    local a z def
+    local a z def name=${DP_ASK_HOST:-$APP_NAME}
     z=$(_dp_ask_zone) || return 1
     def=${APP_HOST:-}
     if [[ -n $z ]]; then
-        case $def in "$z") def=@ ;; *".$z") def=${def%".$z"} ;; *) def=$APP_NAME ;; esac
+        case $def in "$z") def=@ ;; *".$z") def=${def%".$z"} ;; *) def=$name ;; esac
     fi
     while :; do
         if [[ -n $z ]]; then
-            a=$(ui_input "Hostname" "Name in front of $z, e.g. $APP_NAME for $APP_NAME.$z
+            a=$(ui_input "Hostname" "Name in front of $z, e.g. $name for $name.$z
 (@ = $z itself)" "$def") || return 1
         else
-            a=$(ui_input "Hostname" "Public address of $APP_NAME, e.g. $APP_NAME.yourdomain.com
+            a=$(ui_input "Hostname" "Public address of ${DP_ASK_NAME:-$APP_NAME}, e.g. $name.yourdomain.com
 (the domain must be in your Cloudflare account)" "$def") || return 1
         fi
         [[ -n $a ]] || return 1
         if [[ -n $z ]]; then case $a in @) a=$z ;; *.*) ;; *) a="$a.$z" ;; esac; fi      # a full name works too
         _dp_host_free "$a" && { printf '%s' "$a"; return 0; }
     done
+}
+
+# ---- frontends ------------------------------------------------------------------------------
+# _dp_pick_site <title> [public]  - prints one frontend of the loaded app; asks only when
+# there is a choice; 1 = none fits, or cancelled
+_dp_pick_site() {
+    local s mode items=()
+    while IFS='|' read -r s _ mode _; do
+        [[ -z ${2:-} || $mode == "$2" ]] && items+=("$s" "$mode")
+    done < <(dp_site_list)
+    case ${#items[@]} in
+        0) return 1 ;;
+        2) echo "${items[0]}" ;;
+        *) ui_menu "$1" "Which frontend of $APP_NAME?" "${items[@]}" ;;
+    esac
 }

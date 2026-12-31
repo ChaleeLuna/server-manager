@@ -102,7 +102,7 @@ _dp_tell_new_env() {
 _dp_sites_new() {
     local s before=""
     [[ -n $DP_SITES_LABELLED ]] || return 0
-    [[ -z $1 ]] || before=$(_dp_rel_json "$1" | jq -r '.services // {} | to_entries[] | select(.value.labels["server-manager.frontend"]?) | .key' 2>/dev/null | xargs)
+    [[ -z $1 ]] || before=$(dp_rel_labelled "$1" | xargs)
     for s in $DP_SITES_HERE; do
         [[ $s != "$APP_SERVICE" && $(dp_site_line "$s" | cut -d'|' -f3) == none ]] || continue
         if [[ -n $1 ]]; then [[ " $before " != *" $s "* ]]; else [[ " $DP_SITES_NEW " == *" $s "* ]]; fi && echo "$s"

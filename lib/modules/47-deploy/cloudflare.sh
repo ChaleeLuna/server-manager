@@ -201,14 +201,16 @@ dp_cf_dns_del() {
     log "deploy: DNS $h removed"
 }
 
-# dp_quick_start <app>  - temporary https://*.trycloudflare.com address; prints it
+# dp_quick_start <app> [frontend]  - temporary https://*.trycloudflare.com address; prints it
 dp_quick_start() {
-    local ct="server-manager-quick-$1" i url
+    local ct="server-manager-quick-$1" i url s port
     dp_app_load "$1" || return 1
+    s=${2:-$APP_SERVICE}; port=$(dp_site_line "$s" | cut -d'|' -f2)
+    [[ $s == "$APP_SERVICE" ]] || ct+=".$s"
     docker rm -f "$ct" >/dev/null 2>&1
     docker network inspect "$DP_WEB_NET" >/dev/null 2>&1 || docker network create "$DP_WEB_NET" >/dev/null 2>&1
     docker run -d --name "$ct" --restart unless-stopped --network "$DP_WEB_NET" cloudflare/cloudflared:latest \
-        tunnel --no-autoupdate --url "http://app-$1:$APP_PORT" >/dev/null 2>&1 || return 1
+        tunnel --no-autoupdate --url "http://$(dp_site_alias "$s"):$port" >/dev/null 2>&1 || return 1
     for i in $(seq 1 15); do
         url=$(docker logs "$ct" 2>&1 | grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | head -n1)
         [[ -n $url ]] && { echo "$url"; log "deploy: quick test link for $1"; return 0; }
@@ -218,6 +220,13 @@ dp_quick_start() {
 }
 # dp_quick_stop <app> [further frontend]
 dp_quick_stop() { docker rm -f "server-manager-quick-$1${2:+.$2}" >/dev/null 2>&1; return 0; }
+
+# dp_quick_stop_all <app>  - of every frontend it has
+dp_quick_stop_all() {
+    local s
+    dp_quick_stop "$1"
+    for s in $( dp_app_load "$1" && printf '%s\n' "${APP_SITES[@]%%|*}" ); do dp_quick_stop "$1" "$s"; done
+}
 
 # dp_quick_list  - apps that have a quick test link running, one per line
 dp_quick_list() {

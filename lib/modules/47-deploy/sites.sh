@@ -62,6 +62,14 @@ dp_site_alias() { if [[ $1 == "$APP_SERVICE" ]]; then echo "app-$APP_NAME"; else
 # _dp_rel_json <release>  - the repo's compose file as JSON; nothing when it has an error
 _dp_rel_json() { docker compose --project-directory "$1" -f "$1/$APP_COMPOSE" config --format json 2>/dev/null; }
 
+# dp_rel_labelled <release>  - its services with the label server-manager.frontend, one per line
+dp_rel_labelled() {
+    _dp_rel_json "$1" | jq -r '.services // {} | to_entries[] | select(.value.labels["server-manager.frontend"]?) | .key' 2>/dev/null
+}
+
+# dp_labelled  - the loaded app is one whose repo says which services are frontends
+dp_labelled() { (( ${#APP_SITES[@]} )) || { [[ -n $(dp_current) ]] && [[ -n $(dp_rel_labelled "$(dp_rel_dir)/$(dp_current)") ]]; }; }
+
 # dp_sites_sync <release> [its compose JSON]  - which services are frontends: those with the
 # label server-manager.frontend: "<port><health path>". Saves port and path, and new ones with
 # mode none. DP_SITES_HERE = the release's frontends, DP_SITES_LABELLED = those with the label,

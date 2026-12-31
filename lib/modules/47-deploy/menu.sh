@@ -158,7 +158,7 @@ _dp_cf_status_text() {
 }
 
 dp_cf_menu() {
-    local c tok a url text q
+    local c tok a s url text q
     while :; do
         text="Public apps go online through one Cloudflare Tunnel for this server."
         q=$(dp_quick_list | paste -sd, - | sed 's/,/, /g')
@@ -180,14 +180,17 @@ dp_cf_menu() {
             quick)
                 a=$(dp_pick_app "Quick test link") || continue
                 dp_app_load "$a" || continue
-                [[ $APP_MODE == public ]] || { ui_msg "Quick test link" "$a is not in public mode. Change it in Apps > Edit app first."; continue; }
+                dp_site_list | cut -d'|' -f3 | grep -qx public || { ui_msg "Quick test link" "$a is not in public mode. Change it in Apps > Edit app first."; continue; }
+                s=$(_dp_pick_site "Quick test link" public) || continue
                 ui_info "Quick test link" "Starting a test link for $a..."
-                if url=$(dp_quick_start "$a"); then
+                if url=$(dp_quick_start "$a" "$s"); then
                     dp_notify ok "Quick test link for $a: $url"
                     ui_msg "Quick test link" "$url
 For testing only - the address changes every time it starts."
                 else ui_msg "Quick test link" "No address came back. Is $a deployed and running?"; fi ;;
-            stopquick) a=$(dp_pick_app "Stop test link") && dp_quick_stop "$a" && ui_msg "Quick test link" "Stopped." ;;
+            stopquick)
+                a=$(dp_pick_app "Stop test link") || continue
+                dp_quick_stop_all "$a"; ui_msg "Quick test link" "Stopped." ;;
             disconnect)
                 ui_yesno "Cloudflare" "Disconnect? Public apps go offline and this tool's DNS records are deleted." || continue
                 local del=no; ui_yesno "Cloudflare" "Also delete the tunnel in Cloudflare?" && del=yes

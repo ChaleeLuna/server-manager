@@ -16,5 +16,6 @@ test_create_app_offers_both() {
     CONF_DIR=/x STATE_DIR=/x; source /src/lib/modules/47-deploy/config.sh
     assert_contains "${DP_TEMPLATES[*]}" "ChaleeLuna/web-app-template|" "fastapi"
     assert_contains "${DP_TEMPLATES[*]}" "ChaleeLuna/web-app-template-node|" "node"
+    assert_contains "${DP_TEMPLATES[*]}" "ChaleeLuna/web-app-template-multi|" "several frontends"
 }
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

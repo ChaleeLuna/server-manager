@@ -908,7 +908,7 @@ test_add_app_old_compose() {
 # --- Add app > From template ------------------------------------------------------------
 test_add_from_template_fills_settings() {
     dp_runner_install() { echo "runner $*" >>"$T/calls"; }
-    ANSWERS=$'\nme/shop\nnone\nno\nREGTOKEN'
+    ANSWERS=$'\nme/shop\nfastapi\nnone\nno\nREGTOKEN'
     dp_add_from_template; assert_true loads dp_app_load shop
     assert_eq "me/shop main docker-compose.prod.yml" "$APP_REPO $APP_BRANCH $APP_COMPOSE" "repo"
     assert_eq "frontend 8080 /api/health" "$APP_SERVICE $APP_PORT $APP_HEALTH_PATH" "service"
@@ -931,12 +931,12 @@ test_add_from_template_refuses_existing_name() {
 }
 test_add_from_template_tool_folder_hint() {
     dp_runner_install() { :; }
-    SM_BASE_DIR=/srv/tools/sm ANSWERS=$'\nme/shop\nnone\nno\nTOK'
+    SM_BASE_DIR=/srv/tools/sm ANSWERS=$'\nme/shop\nfastapi\nnone\nno\nTOK'
     dp_add_from_template; assert_contains "$(cat "$T/ui.log")" "SERVER_MANAGER_DIR = /srv/tools/sm" "hint"
 }
 test_add_from_template_no_hint_in_default_folder() {
     dp_runner_install() { :; }
-    SM_BASE_DIR=/opt/server-manager ANSWERS=$'\nme/shop\nnone\nno\nTOK'
+    SM_BASE_DIR=/opt/server-manager ANSWERS=$'\nme/shop\nfastapi\nnone\nno\nTOK'
     dp_add_from_template; assert_true saved dp_app_load shop
     assert_not_contains "$(cat "$T/ui.log")" "SERVER_MANAGER_DIR" "no hint"
 }

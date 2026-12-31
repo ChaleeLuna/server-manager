@@ -18,11 +18,11 @@ _dp_create_name() {
 
 _dp_from_our_template() { local t; for t in "${DP_TEMPLATES[@]}"; do t=${t#*|}; [[ ${t%%|*} == "$1" ]] && return 0; done; return 1; }
 
-# _dp_pick_template  - prints owner/name of the chosen template
+# _dp_pick_template <title> <question>  - prints owner/name of the chosen template
 _dp_pick_template() {
     local t k items=() c
     for t in "${DP_TEMPLATES[@]}"; do items+=("${t%%|*}" "${t##*|}"); done
-    c=$(UI_NOTAGS=1 ui_menu "Create app" "What should $APP_NAME start from?" "${items[@]}") || return 1
+    c=$(UI_NOTAGS=1 ui_menu "$1" "$2" "${items[@]}") || return 1
     for t in "${DP_TEMPLATES[@]}"; do k=${t%%|*}; t=${t#*|}; [[ $k == "$c" ]] && { echo "${t%%|*}"; return 0; }; done
     return 1
 }
@@ -41,7 +41,7 @@ EOT
 dp_create_app() { local DP_GH_TOKEN="" DP_GH_REG=""; _dp_create_app; }
 
 _dp_create_app() {
-    local t="Create app" new="" template="" want_db="" rc url text
+    local t="Create app" new="" template="" want_db="" rc url text addr s
     _dp_docker_ok || return 1
     dp_need_jq || { ui_msg "$t" "jq could not be installed."; return 1; }
     dp_app_defaults
@@ -64,24 +64,25 @@ _dp_create_app() {
 Pick another name, or use: Apps > Add app."; return 1
             fi
             if [[ -n $new ]]; then ui_yesno "$t" "The repo $APP_REPO already exists (made from $DP_GH_FROM). Use it?" || return 1; fi ;;
-        1)  template=$(_dp_pick_template) || return 1
+        1)  template=$(_dp_pick_template "$t" "What should $APP_NAME start from?") || return 1
             dp_gh_template_ok "$template" || { ui_msg "$t" "$DP_GH_ERROR"; return 1; } ;;
         *)  ui_msg "$t" "$DP_GH_ERROR"; return 1 ;;
     esac
 
     if [[ -n $new ]]; then
-        APP_SERVICE=frontend APP_PORT=8080 APP_HEALTH_PATH=/api/health
-        _dp_ask_mode || return 1
-        if [[ $APP_MODE == private ]] && ! dp_ts_dnsname >/dev/null; then
+        dp_template_fill "${template:-$DP_GH_FROM}"
+        _dp_ask_modes || return 1
+        if dp_site_list | cut -d'|' -f3 | grep -qx private && ! dp_ts_dnsname >/dev/null; then
             ui_msg "$t" "This server is not in a tailnet yet. Use: Deploy > Tailscale > Log in."; return 1
         fi
-        APP_LOCAL_PORT=$(dp_free_port 18000)
+        _dp_local_ports
+        addr="Address:     $(dp_url)"; (( ${#APP_SITES[@]} == 0 )) || addr=$(dp_urls)
         if ui_yesno "Database" "Create a PostgreSQL database and user for $APP_NAME?"; then
             want_db=1; db_need_running || return 1
         fi
         ui_yesno "$t" "Create it now?
 GitHub repo: $APP_REPO (private)${template:+, from $template}
-Address:     $(dp_url)
+$addr
 Database:    $([[ -n $want_db ]] && dp_db_name "$APP_NAME" || echo none)" || return 1
         if [[ -n $want_db ]] && ! _dp_link_db; then ui_msg "$t" "No database was made, so nothing was created."; return 1; fi
         dp_app_save
@@ -96,17 +97,19 @@ Database:    $([[ -n $want_db ]] && dp_db_name "$APP_NAME" || echo none)" || ret
 Nothing was deleted. $text"
         return 1
     fi
-    dp_notify ok "App created: $APP_NAME - $(dp_url)"
+    dp_notify ok "App created: $APP_NAME$(dp_urls_text)"
     text="$APP_NAME is online: $(dp_url)"
+    (( ${#APP_SITES[@]} == 0 )) || text="$APP_NAME is online:$(dp_urls_text)"
     [[ -n $DP_CREATE_NOTE ]] && text+=$'\n'"$DP_CREATE_NOTE"
     ui_msg "$t" "$text
 
 Work on it on your computer:
   git clone https://github.com/$APP_REPO.git
 A push to $APP_BRANCH deploys it. README.md and AGENTS.md in the repo say how."
-    if [[ $APP_MODE == public && -z $APP_HOST ]] &&
-       ui_yesno "Quick test link" "$APP_NAME has no domain yet. Open a temporary test link now?"; then
-        if url=$(dp_quick_start "$APP_NAME"); then ui_msg "Quick test link" "$url
+    s=$(dp_site_list | awk -F'|' '$3 == "public" && $4 == "" {print $1; exit}')
+    if [[ -n $s ]] &&
+       ui_yesno "Quick test link" "$APP_NAME$( [[ $s == "$APP_SERVICE" ]] || echo " - $s") has no domain yet. Open a temporary test link now?"; then
+        if url=$(dp_quick_start "$APP_NAME" "$s"); then ui_msg "Quick test link" "$url
 For testing only - the address changes every time it starts."
         else ui_msg "Quick test link" "No address came back. Try: Deploy > Cloudflare > Quick test link."; fi
     fi
@@ -189,8 +192,14 @@ _dp_wait_first_deploy() {
     [[ -z $last ]] || { DP_REASON="it runs, but going online failed: $last"; return 1; }
 }
 
-# dp_reachable  - the loaded app answers at its address (up to 30 s); 0 when it has none
+# dp_reachable  - every frontend of the loaded app answers at its address
 dp_reachable() {
+    local s
+    for s in $(dp_site_list | cut -d'|' -f1); do ( dp_site_use "$s"; _dp_reachable_one ) || return 1; done
+}
+
+# _dp_reachable_one  - up to 30 s; 0 when it has no address
+_dp_reachable_one() {
     local i u; u=$(dp_url)
     [[ $u == https://* ]] || return 0
     for (( i = 0; i < 10; i++ )); do

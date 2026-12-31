@@ -333,4 +333,96 @@ test_mode_waits_for_no_deploy() {
     assert_contains "$DP_REASON" "a deploy of shop is running" "why"; wait
 }
 
+# --- screens ----------------------------------------------------------------------------------
+_tailnet() { dp_ts_installed() { return 0; }; _tailscale_reply() { [[ $1 == status ]] && echo '{"Self":{"DNSName":"srv.ts.net."}}'; return 0; }; }
+
+test_create_multi_asks_each_mode() {
+    _gh_stub; _tailnet; _cf_ready_stub; dp_cf_zone_for() { echo z1; }
+    ANSWERS=$'shop\nghp_T\nmulti\npublic\nshop.example.com\nprivate\nno\nyes'
+    dp_create_app >"$T/out"; assert_eq 0 $? "ok"
+    dp_app_load shop
+    assert_eq $'web|8080|public|shop.example.com||18000|/api/health\nadmin|8080|private||8443|18001|/api/health' "$(dp_site_list)" "saved"
+    assert_contains "$(_gh_log)" "POST /repos/ChaleeLuna/web-app-template-multi/generate" "template"
+    assert_contains "$(cat "$T/ui.log")" "How should people reach shop - admin?" "asked by name"
+    assert_contains "$(cat "$T/ui.log")" $'Create it now?\nGitHub repo: me/shop (private), from ChaleeLuna/web-app-template-multi\nweb public https://shop.example.com\nadmin private https://srv.ts.net:8443' "summary"
+    assert_contains "$(cat "$T/ui.log")" $'shop is online:\nweb public https://shop.example.com' "the end"
+}
+test_create_multi_two_private_ports() {
+    _gh_stub; _tailnet; ANSWERS=$'shop\nghp_T\nmulti\nprivate\nprivate\nno\nyes'
+    dp_create_app >"$T/out"; dp_app_load shop
+    assert_eq "8443 18000 8444 18001" "$(dp_site_list | awk -F'|' '{print $5, $6}' | xargs)" "all different"
+}
+test_create_multi_second_hostname_must_differ() {
+    _gh_stub; _cf_ready_stub; dp_cf_zone_for() { echo z1; }
+    ANSWERS=$'shop\nghp_T\nmulti\npublic\nshop.example.com\npublic\nshop.example.com\nadmin.example.com\nno\nyes'
+    dp_create_app >"$T/out"; dp_app_load shop
+    assert_eq "shop.example.com admin.example.com" "$(dp_site_list | cut -d'|' -f4 | xargs)" "asked again"
+    assert_contains "$(cat "$T/ui.log")" "already used by another frontend" "why"
+}
+test_create_single_template_same_questions() {
+    _gh_stub; ANSWERS=$'shop\nghp_T\nfastapi\nnone\nno\nyes'; dp_create_app >"$T/out"
+    assert_contains "$(cat "$T/ui.log")" "How should people reach shop?" "text as before"
+    assert_eq 1 "$(grep -c '^MENU Mode' "$T/ui.log")" "one mode"
+    assert_contains "$(cat "$T/ui.log")" $'(private), from ChaleeLuna/web-app-template\nAddress:     http://127.0.0.1:18000 (this server only)\nDatabase:    none' "summary as before"
+}
+test_create_multi_private_needs_tailnet() {
+    _gh_stub; dp_ts_installed() { return 0; }; dp_ts_dnsname() { return 1; }
+    ANSWERS=$'shop\nghp_T\nmulti\nnone\nprivate'; dp_create_app; assert_eq 1 $? "stops"
+    assert_contains "$(cat "$T/ui.log")" "Tailscale > Log in" "what to do"; assert_not_contains "$(_gh_log)" POST "nothing made"
+}
+test_create_multi_test_link_for_the_public_one() {
+    _gh_stub; dp_quick_start() { echo "quick $*" >>"$T/calls"; echo https://x.trycloudflare.com; }
+    ANSWERS=$'shop\nghp_T\nmulti\nnone\npublic\nno\nyes\nyes'; dp_create_app >"$T/out"
+    assert_contains "$(cat "$T/calls")" "quick shop admin" "admin has no domain yet"
+}
+test_add_from_template_asks_kind_without_token() {
+    dp_runner_install() { :; }; ANSWERS=$'\nme/shop\nmulti\nnone\nnone\nno\nTOK'
+    dp_add_from_template; dp_app_load shop
+    assert_eq "web admin" "$(dp_site_list | cut -d'|' -f1 | xargs)" "both"; assert_eq 18001 "$(dp_site_line admin | cut -d'|' -f6)" "own port"
+}
+test_add_from_template_knows_kind_with_token() {
+    _gh_stub; echo ChaleeLuna/web-app-template-multi >"$T/repo"; dp_gh_repos() { DP_GH_REPOS=$'me/shop\tprivate\t2026-01-01\tChaleeLuna/web-app-template-multi'; }
+    ANSWERS=$'ghp_T\nme/shop\nnone\nnone\nno'; dp_add_from_template >"$T/out"; dp_app_load shop
+    assert_eq "web admin" "$(dp_site_list | cut -d'|' -f1 | xargs)" "both"
+    assert_not_contains "$(cat "$T/ui.log")" "Which template" "not asked"
+}
+test_edit_mode_picks_frontend() {
+    _running_two none "" "" private "" 8444; _tailnet
+    dp_site_change_mode() { echo "change $*" >>"$T/calls"; [[ $3 != none ]] || { DP_REASON="no luck"; return 1; }; }
+    ANSWERS=$'mode\nadmin\npublic\nadmin.example.com\nmode\nweb\nnone'; dp_edit_app shop >"$T/out"
+    assert_eq $'change shop admin public admin.example.com \nchange shop web none  ' "$(cat "$T/calls")" "the chosen one"
+    assert_contains "$(cat "$T/ui.log")" "no luck" "a failure is shown"
+    assert_contains "$(cat "$T/ui.log")" "admin private https://srv.ts.net:8444" "addresses in the header"
+}
+test_edit_service_is_up_to_the_labels() {
+    _running_two none "" "" none "" ""; ANSWERS=$'service\nhealth'; dp_edit_app shop
+    assert_eq 2 "$(grep -c 'server-manager.frontend' "$T/ui.log")" "said for both"
+}
+test_edit_mode_of_a_single_labelled_frontend() {
+    _running_two none "" "" none "" ""; dp_site_del admin; dp_app_save; _release web=8080/; _tailnet
+    dp_site_change_mode() { echo "change $*" >>"$T/calls"; }
+    ANSWERS=$'mode\nprivate'; dp_edit_app shop >"$T/out"
+    assert_eq "change shop web private  8443" "$(cat "$T/calls")" "restarted too, not asked which"
+}
+test_quick_link_picks_public_frontend() {
+    _two none "" "" public "" ""
+    _docker_reply() { [[ $1 == logs ]] && echo "https://blue-cat-12.trycloudflare.com"; return 0; }
+    ANSWERS=$'quick\nshop'; dp_cf_menu
+    assert_contains "$(cat "$T/docker.log")" "--name server-manager-quick-shop.admin" "own container"
+    assert_contains "$(cat "$T/docker.log")" "--url http://app-shop.admin:8080" "the public one, not asked"
+}
+test_quick_link_refuses_private() {
+    _two private "" 8443 none "" ""; ANSWERS=$'quick\nshop'; dp_cf_menu
+    assert_contains "$(cat "$T/ui.log")" "is not in public mode" "why"; assert_not_contains "$(cat "$T/docker.log")" "run -d" "nothing started"
+}
+test_quick_stop_stops_all_of_the_app() {
+    _two public "" "" public "" ""; ANSWERS=$'stopquick\nshop'; dp_cf_menu
+    assert_contains "$(cat "$T/docker.log")" $'rm -f server-manager-quick-shop\n' "web"; assert_contains "$(cat "$T/docker.log")" "rm -f server-manager-quick-shop.admin" "admin"
+}
+test_reachable_checks_every_address() {
+    _tailnet; _two private "" 8443 private "" 8444; _dp_poll_sleep() { :; }
+    _curl_reply() { [[ $* != *:8444* ]]; }; assert_false "admin does not answer" dp_reachable
+    _curl_reply() { return 0; }; assert_true "both answer" dp_reachable
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
