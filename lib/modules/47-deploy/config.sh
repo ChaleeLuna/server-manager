@@ -39,6 +39,7 @@ dp_app_dir() { printf '%s/%s' "$DP_APPS_DIR" "$1"; }
 dp_app_defaults() {
     APP_REPO="" APP_BRANCH=main APP_COMPOSE=docker-compose.prod.yml APP_SERVICE="" APP_PORT=""
     APP_MODE=none APP_HOST="" APP_TS_PORT="" APP_LOCAL_PORT="" APP_HEALTH_PATH=/ APP_DB=""
+    APP_SITES=()                                # further frontends, see sites.sh
 }
 
 # dp_app_load <app>  - APP_NAME + APP_* from app.conf; only known keys with good values
@@ -48,7 +49,7 @@ dp_app_load() {
     dp_app_defaults
     local f; f="$(dp_app_dir "$1")/app.conf"
     [[ -f $f ]] || return 1
-    local k v ok
+    local k v ok sites=()
     while IFS='=' read -r k v; do
         case $k in
             APP_REPO)        dp_valid_repo "$v" ;;
@@ -60,10 +61,12 @@ dp_app_load() {
             APP_HOST)        dp_valid_host "$v" ;;
             APP_HEALTH_PATH) dp_valid_path "$v" ;;
             APP_DB)          db_valid_name "$v" ;;
+            APP_SITE)        sites+=("$v"); false ;;
             *)               false ;;
         esac && ok=1 || ok=""
         [[ -n $ok ]] && printf -v "$k" '%s' "$v"
     done <"$f"
+    for v in "${sites[@]}"; do dp_site_line "${v%%|*}" >/dev/null || dp_site_set "$v"; done
     return 0
 }
 
@@ -72,7 +75,8 @@ dp_app_save() {
     mkdir -p "$d"; chmod 700 "$d"
     ( umask 077
       { echo "# server-manager app settings: $APP_NAME"
-        for k in "${APP_KEYS[@]}"; do printf '%s=%s\n' "$k" "${!k}"; done; } >"$d/app.conf" )
+        for k in "${APP_KEYS[@]}"; do printf '%s=%s\n' "$k" "${!k}"; done
+        for k in "${APP_SITES[@]}"; do printf 'APP_SITE=%s\n' "$k"; done; } >"$d/app.conf" )
     chmod 600 "$d/app.conf"
 }
 
@@ -89,6 +93,8 @@ dp_list_apps() {
 dp_free_port() {
     local p=$1 taken
     taken=$(cat "$DP_APPS_DIR"/*/app.conf "$CONF_DIR/web.conf" 2>/dev/null | sed -nE 's/^(APP_LOCAL_|APP_TS_|WB_LOCAL_|WB_)PORT=([0-9]+)$/\2/p')
+    taken+=$'\n'$({ sed -n 's/^APP_SITE=//p' "$DP_APPS_DIR"/*/app.conf 2>/dev/null
+        (( ${#APP_SITES[@]} == 0 )) || dp_site_list; } | awk -F'|' '{print $5; print $6}')     # these may not be saved yet
     while (( p <= 65535 )); do
         if [[ -z $(ss -ltnH "sport = :$p" 2>/dev/null) ]] && ! grep -qx "$p" <<<"$taken"; then echo "$p"; return 0; fi
         p=$(( p + 1 ))

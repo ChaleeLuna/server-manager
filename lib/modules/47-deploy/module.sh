@@ -9,7 +9,8 @@
 #  github.sh     GitHub API for Create app            create.sh    Create app
 #  apps.sh       add / edit / remove apps              status.sh   list, state of an app
 #  pick.sh       lists to choose from (repo, branch, service, port, domain)
-#  env.sh        variables in .env                     menu.sh     menus     help.sh help
+#  sites.sh      several frontends in one app          env.sh      variables in .env
+#  menu.sh       menus                                 help.sh     help
 # =============================================================================
 source_module_files "$(dirname "${BASH_SOURCE[0]}")"
 register_module "Deploy" "web apps from GitHub: Cloudflare or Tailscale" dp_menu

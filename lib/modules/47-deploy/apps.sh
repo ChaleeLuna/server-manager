@@ -27,9 +27,12 @@ _dp_host_free() {
     local rc; dp_cf_zone_for "$h" >/dev/null; rc=$?
     (( rc == 1 )) && { ui_msg "Hostname" "$h is not in a domain your Cloudflare token can see."; return 1; }
     (( rc == 0 )) || { ui_msg "Hostname" "Could not ask Cloudflare: $DP_CF_ERROR"; return 1; }
+    if printf '%s\n' "${APP_SITES[@]}" | cut -d'|' -f4 | grep -qxF "$h"; then
+        ui_msg "Hostname" "$h is already used by another frontend of $APP_NAME."; return 1
+    fi
     for a in $(dp_list_apps); do
         [[ $a == "$APP_NAME" ]] && continue
-        if [[ $(sed -n 's/^APP_HOST=//p' "$(dp_app_dir "$a")/app.conf") == "$h" ]]; then
+        if ( dp_app_load "$a"; dp_site_list | cut -d'|' -f4 | grep -qxF "$h" ); then
             ui_msg "Hostname" "$h is already used by $a."; return 1
         fi
     done

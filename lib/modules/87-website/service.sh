@@ -123,7 +123,7 @@ wb_ask_owner() {
 # who already uses the Tailscale port: an app's name, "another program", or nothing
 _wb_port_user() {
     local a
-    for a in $(dp_list_apps); do ( dp_app_load "$a" && [[ $APP_TS_PORT == "$1" ]] ) && { echo "the app $a"; return; }; done
+    for a in $(dp_list_apps); do ( dp_app_load "$a" && dp_site_list | cut -d'|' -f5 | grep -qx "$1" ) && { echo "the app $a"; return; }; done
     tailscale serve status --json 2>/dev/null | jq -e --arg p "$1" '.TCP[$p]' >/dev/null 2>&1 && echo "another program"
 }
 
