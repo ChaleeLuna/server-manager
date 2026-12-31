@@ -6,26 +6,33 @@
 
 # dp_override_text <service...>  - compose.server.yml for the loaded app; the
 # arguments are all services of the repo's compose file. Services named in DP_NONET
-# (space-separated) use network_mode, so they get no networks (compose refuses both)
+# (space-separated) use network_mode, so they get no networks (compose refuses both).
+# Frontends are the services in DP_SITES_HERE (dp_sites_sync); not set: the main one
 dp_override_text() {
-    local s nets=() n nonet
-    [[ $APP_MODE == public ]] && nets+=("$DP_WEB_NET")
+    local s nets=() n nonet mode loc port
+    for s in "$@"; do
+        _dp_here "$s" && [[ $(dp_site_line "$s" | cut -d'|' -f3) == public ]] && { nets+=("$DP_WEB_NET"); break; }
+    done
     [[ -n $APP_DB ]] && nets+=("$DB_NET")
     echo "# written by server-manager on every deploy - do not edit"
     echo "services:"
     for s in "$@"; do
         nonet=""; [[ " ${DP_NONET:-} " == *" $s "* ]] && nonet=1
-        [[ $s == "$APP_SERVICE" || ( -n $APP_DB && -z $nonet ) ]] || continue
+        mode="" loc="" port=""
+        _dp_here "$s" && IFS='|' read -r _ port mode _ _ loc _ < <(dp_site_line "$s")
+        [[ -n $mode || ( -n $APP_DB && -z $nonet ) ]] || continue
         echo "  $s:"
-        if [[ $s == "$APP_SERVICE" ]]; then
-            echo "    ports: !override [\"127.0.0.1:$APP_LOCAL_PORT:$APP_PORT\"]"
+        if [[ -n $mode ]]; then
+            echo "    ports: !override [\"127.0.0.1:$loc:$port\"]"
+            # the template's nginx opens /api/internal only for "private"
+            [[ " ${DP_SITES_LABELLED:-} " == *" $s "* ]] && echo "    environment: { FRONTEND_ACCESS: \"$mode\" }"
         fi
-        if [[ -z $nonet ]] && [[ ($s == "$APP_SERVICE" && $APP_MODE == public) || -n $APP_DB ]]; then
+        if [[ -z $nonet ]] && [[ $mode == public || -n $APP_DB ]]; then
             echo "    networks:"
             echo "      default: {}"
-            if [[ $s == "$APP_SERVICE" && $APP_MODE == public ]]; then
+            if [[ $mode == public ]]; then
                 echo "      $DP_WEB_NET:"
-                echo "        aliases: [app-$APP_NAME]"
+                echo "        aliases: [$(dp_site_alias "$s")]"
             fi
             [[ -n $APP_DB ]] && echo "      $DB_NET: {}"
         fi
@@ -35,6 +42,9 @@ dp_override_text() {
         for n in "${nets[@]}"; do echo "  $n:"; echo "    external: true"; done
     fi
 }
+
+# _dp_here <service>  - it is a frontend of the release the override is written for
+_dp_here() { [[ " ${DP_SITES_HERE:-$APP_SERVICE} " == *" $1 "* ]]; }
 
 # dp_compose <release> <args...>  - docker compose for the loaded app's project
 dp_compose() {

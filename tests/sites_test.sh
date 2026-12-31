@@ -75,4 +75,102 @@ test_website_port_sees_sites() {
     assert_eq "the app shop" "$(_wb_port_user 8444)" "further frontend"
 }
 
+# --- labels, override, routes --------------------------------------------------------------
+# _release <service=label ...>  - what docker compose says about the release (no "=" = no label)
+_release() {
+    REL_JSON=$(printf '%s\n' "$@" | jq -R -c 'split("=") | {key: .[0], value: (if .[1] then {labels: {"server-manager.frontend": .[1]}} else {} end)}' | jq -s -c '{services: from_entries}')
+    REL_SVCS=$(printf '%s\n' "${@%%=*}")
+    _docker_reply() { case "$*" in *"version --short"*) echo 2.29.1 ;; *"config --services"*) echo "$REL_SVCS" ;; *"config --format json"*) echo "$REL_JSON" ;; esac; return 0; }
+}
+_override() { dp_write_override /rel && cat "$DP_APPS_DIR/shop/compose.server.yml"; }
+_block() { awk -v s="  $1:" '$0 == s {p = 1; print; next} /^  [^ ]/ || /^[^ ]/ {p = 0} p' <<<"$2"; }
+
+test_override_two_frontends() {
+    _two public shop.example.com "" private "" 8443; _release web=8080/api/health admin=8080/api/health backend
+    local y; y=$(_override)
+    assert_eq '  web:
+    ports: !override ["127.0.0.1:18000:8080"]
+    environment: { FRONTEND_ACCESS: "public" }
+    networks:
+      default: {}
+      server-manager-web:
+        aliases: [app-shop]' "$(_block web "$y")" "web"
+    assert_eq '  admin:
+    ports: !override ["127.0.0.1:18001:8080"]
+    environment: { FRONTEND_ACCESS: "private" }' "$(_block admin "$y")" "admin: no tunnel network"
+    assert_not_contains "$y" backend "backend untouched"
+}
+test_override_public_site_alias() {
+    _two none "" "" public admin.example.com ""; _release web=8080/ admin=8080/
+    local y; y=$(_override)
+    assert_contains "$(_block admin "$y")" "aliases: [app-shop.admin]" "alias"
+    assert_not_contains "$(_block web "$y")" server-manager-web "web is none"
+    assert_contains "$(_block web "$y")" 'FRONTEND_ACCESS: "none"' "none is said"
+    assert_contains "$y" $'networks:\n  server-manager-web:\n    external: true' "network"
+}
+test_override_without_labels_unchanged() {
+    _app public shop; DP_NONET=job
+    assert_eq '# written by server-manager on every deploy - do not edit
+services:
+  web:
+    ports: !override ["127.0.0.1:18000:3000"]
+    networks:
+      default: {}
+      server-manager-web:
+        aliases: [app-shop]
+      server-manager-db: {}
+  worker:
+    networks:
+      default: {}
+      server-manager-db: {}
+networks:
+  server-manager-web:
+    external: true
+  server-manager-db:
+    external: true' "$(dp_override_text web worker job)" "public with database"
+    _app private; DP_NONET=""; mkdir -p "$DP_APPS_DIR/shop"; _release web worker
+    assert_eq '# written by server-manager on every deploy - do not edit
+services:
+  web:
+    ports: !override ["127.0.0.1:18000:3000"]' "$(_override)" "private"
+    assert_false "settings not touched" test -e "$DP_APPS_DIR/shop/app.conf"
+}
+test_override_skips_absent_site() {
+    _two none "" "" private "" 8443; _release web=8080/
+    assert_not_contains "$(_override)" admin "not in this release"
+}
+test_sync_new_site_is_none() {
+    _two public shop.example.com "" none "" ""; _release web=8080/ admin=3000/ok docs=8080/
+    dp_sites_sync /rel
+    assert_eq "web admin docs|docs|" "$DP_SITES_HERE|$DP_SITES_NEW|$DP_SITES_GONE" "found"
+    dp_app_load shop
+    assert_eq "admin|3000|none|||18001|/ok docs|8080|none|||18002|/" "${APP_SITES[*]}" "saved, with the labels' port and path"
+    assert_eq "public /" "$APP_MODE $APP_HEALTH_PATH" "main keeps its mode, takes the label's path"
+}
+test_sync_gone_site_is_kept_and_named() {
+    _two none "" "" private "" 8443; _release web=8080/
+    dp_sites_sync /rel; assert_eq "web|admin" "$DP_SITES_HERE|$DP_SITES_GONE" "named"
+    dp_app_load shop; assert_eq "admin" "${APP_SITES[0]%%|*}" "still saved"
+    REL_JSON=""; dp_sites_sync /rel; assert_eq "" "$DP_SITES_GONE" "a compose error removes nothing"
+}
+test_sync_refuses_bad_label() {
+    local l; for l in abc 8080 99999/ '80 80/'; do
+        _two none "" "" none "" ""; _release web=8080/ "admin=$l"
+        assert_false "label $l" dp_sites_sync /rel; assert_contains "$DP_REASON" "service admin: the label server-manager.frontend" "why"
+        assert_false "nothing written" dp_write_override /rel
+    done
+    _release web=8080/ Admin_X=8080/; assert_false "name" dp_sites_sync /rel; assert_contains "$DP_REASON" Admin_X "which"
+}
+test_ingress_lists_public_sites() {
+    _two public shop.example.com "" public admin.example.com ""
+    dp_site_set 'docs|8080|private||8443|18002|/'; dp_site_set 'old|8080|none|||18003|/'; dp_app_save
+    assert_eq "shop.example.com>http://app-shop:8080 admin.example.com>http://app-shop.admin:8080" \
+        "$(dp_cf_ingress_json | jq -r '.config.ingress[] | select(.hostname) | "\(.hostname)>\(.service)"' | xargs)" "routes"
+}
+test_disconnect_removes_every_record() {
+    _cf_ready_stub; _two public shop.example.com "" public admin.example.com ""
+    dp_cf_dns_del() { echo "$1" >>"$T/calls"; }; dp_cf_disconnect no
+    assert_eq "shop.example.com admin.example.com" "$(xargs <"$T/calls")" "both"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

@@ -141,12 +141,14 @@ dp_cf_connect() {
     return 0
 }
 
-# dp_cf_ingress_json  - the tunnel routes for every public app with a hostname
+# dp_cf_ingress_json  - the tunnel routes for every public frontend with a hostname
 dp_cf_ingress_json() {
-    local a lines=()
+    local a s port mode host
     for a in $(dp_list_apps); do
-        ( dp_app_load "$a" && [[ $APP_MODE == public && -n $APP_HOST && -n $APP_PORT ]] &&
-            printf '%s\t%s\n' "$APP_HOST" "http://app-$a:$APP_PORT" )
+        ( dp_app_load "$a" || exit
+          while IFS='|' read -r s port mode host _; do
+              [[ $mode == public && -n $host && -n $port ]] && printf '%s\t%s\n' "$host" "http://$(dp_site_alias "$s"):$port"
+          done < <(dp_site_list) )
     done | jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {hostname: .[0], service: .[1]}]
                         | {config: {ingress: (. + [{service: "http_status:404"}])}}'
 }
@@ -226,10 +228,10 @@ dp_quick_list() {
 # deletes the tunnel in Cloudflare. 1 + DP_CF_ERROR when that delete failed (the local
 # settings are removed anyway)
 dp_cf_disconnect() {
-    local a rc=0 err=""
+    local a h rc=0 err=""
     dp_cf_ready || return 0
     for a in $(dp_list_apps); do
-        ( dp_app_load "$a" && [[ $APP_MODE == public && -n $APP_HOST ]] && dp_cf_dns_del "$APP_HOST" )
+        for h in $( dp_app_load "$a" && dp_site_list | awk -F'|' '$3 == "public" {print $4}' ); do dp_cf_dns_del "$h"; done
     done
     [[ -f $DP_CFD_DIR/compose.yml ]] && dp_cfd_compose down >/dev/null 2>&1
     if [[ $1 == yes ]] && ! dp_cf_api DELETE "/accounts/$CF_ACCOUNT/cfd_tunnel/$CF_TUNNEL_ID"; then

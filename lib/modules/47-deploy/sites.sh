@@ -58,3 +58,38 @@ dp_site_use() {
 # dp_site_alias <service>  - its name in the tunnel's network (not after dp_site_use). An app
 # name holds no dot, so this is never the name of another app
 dp_site_alias() { if [[ $1 == "$APP_SERVICE" ]]; then echo "app-$APP_NAME"; else echo "app-$APP_NAME.$1"; fi; }
+
+# _dp_rel_json <release>  - the repo's compose file as JSON; nothing when it has an error
+_dp_rel_json() { docker compose --project-directory "$1" -f "$1/$APP_COMPOSE" config --format json 2>/dev/null; }
+
+# dp_sites_sync <release> [its compose JSON]  - which services are frontends: those with the
+# label server-manager.frontend: "<port><health path>". Saves port and path, and new ones with
+# mode none. DP_SITES_HERE = the release's frontends, DP_SITES_LABELLED = those with the label,
+# DP_SITES_NEW = just added, DP_SITES_GONE = saved but not in the release (nothing is removed
+# here). 1 + DP_REASON on a bad label
+dp_sites_sync() {
+    local json=${2-} s label line mode host ts loc rest changed=""
+    DP_REASON="" DP_SITES_HERE=$APP_SERVICE DP_SITES_LABELLED="" DP_SITES_NEW="" DP_SITES_GONE=""
+    (( $# > 1 )) || json=$(_dp_rel_json "$1")
+    [[ -n $json ]] || return 0
+    while IFS=$'\t' read -r s label; do
+        [[ -n $s ]] || continue
+        if ! dp_valid_label "$s"; then
+            DP_REASON="service $s has the label server-manager.frontend: such a name must be small letters, digits and -, at most 31"; return 1
+        fi
+        if [[ $label != */* ]] || ! dp_valid_port "${label%%/*}" || ! dp_valid_path "/${label#*/}"; then
+            DP_REASON="service $s: the label server-manager.frontend must be a port and a path, e.g. 8080/api/health"; return 1
+        fi
+        DP_SITES_LABELLED+=" $s"
+        [[ $s == "$APP_SERVICE" ]] || DP_SITES_HERE+=" $s"
+        if line=$(dp_site_line "$s"); then IFS='|' read -r _ _ mode host ts loc _ <<<"$line"
+        else mode=none host="" ts="" loc=""; DP_SITES_NEW+="${DP_SITES_NEW:+ }$s"; line=""; fi
+        [[ -n $loc ]] || loc=$(dp_free_port 18000)
+        rest="$s|${label%%/*}|$mode|$host|$ts|$loc|/${label#*/}"
+        [[ $rest == "$line" ]] || { dp_site_set "$rest"; changed=1; }
+    done < <(jq -r '.services // {} | to_entries[] | select(.value.labels["server-manager.frontend"]?) | [.key, .value.labels["server-manager.frontend"]] | @tsv' <<<"$json" 2>/dev/null)
+    for line in "${APP_SITES[@]}"; do
+        s=${line%%|*}; [[ " $DP_SITES_HERE " == *" $s "* ]] || DP_SITES_GONE+="${DP_SITES_GONE:+ }$s"
+    done
+    [[ -z $changed ]] || dp_app_save
+}

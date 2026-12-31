@@ -29,12 +29,14 @@ dp_current()  { local l; l=$(readlink "$DP_SRV/$APP_NAME/current" 2>/dev/null) &
 dp_set_current() { ln -sfn "$1" "$DP_SRV/$APP_NAME/current"; }
 dp_rel_sha()  { printf '%s' "${1##*-}"; }
 
-# dp_write_override <release>  - compose.server.yml for that release's services
+# dp_write_override <release>  - compose.server.yml for that release's services;
+# 1 + DP_REASON when a frontend's label is wrong
 dp_write_override() {
-    local svcs d; d=$(dp_app_dir "$APP_NAME")
+    local svcs d json; d=$(dp_app_dir "$APP_NAME")
+    json=$(_dp_rel_json "$1")
+    dp_sites_sync "$1" "$json" || return 1
     svcs=$(dp_services "$1")
-    DP_NONET=$(docker compose --project-directory "$1" -f "$1/$APP_COMPOSE" config --format json 2>/dev/null |
-        jq -r '.services | to_entries[] | select(.value.network_mode != null) | .key' 2>/dev/null | paste -sd" " -)
+    DP_NONET=$(jq -r '.services | to_entries[] | select(.value.network_mode != null) | .key' 2>/dev/null <<<"$json" | paste -sd" " -)
     grep -qxF "$APP_SERVICE" <<<"$svcs" || svcs=$(printf '%s\n%s' "$APP_SERVICE" "$svcs")
     mkdir -p "$d"
     # shellcheck disable=SC2086
@@ -62,7 +64,6 @@ dp_release_new() {
     tmp=$(mktemp "$(dp_rel_dir)/.env.XXXXXX") || return 1    # written aside, then renamed over
     if [[ -f $env ]]; then cat "$env" >"$tmp"; fi       # whatever the checkout put at .env
     chmod 600 "$tmp"; mv -f "$tmp" "$rel/.env"
-    dp_write_override "$rel"
     echo "$rel"
 }
 

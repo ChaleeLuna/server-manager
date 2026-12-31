@@ -398,6 +398,7 @@ test_deploy_ok_first_time() {
     assert_true cur test -L "$DP_SRV/shop/current"
     assert_contains "$(cat "$DP_HISTORY")" $'shop\tabcdef1\tOK' "history"
     assert_contains "$(cat "$STATE_DIR/deploy-shop.log")" "==> " "progress saved"
+    assert_contains "$(cat "$DP_APPS_DIR/shop/compose.server.yml")" '127.0.0.1:18000:3000' "override"
 }
 test_deploy_fail_rolls_back() {
     _deployable shop; _prev_release
@@ -745,7 +746,6 @@ test_release_copies_commit_without_git_and_env_600() {
     assert_eq hi "$(cat "$rel/src/a")" "copied"; assert_false nogit test -e "$rel/.git"
     assert_eq 600 "$(stat -c %a "$rel/.env")" "env mode"; assert_eq K=v "$(cat "$rel/.env")" "env copied"
     assert_contains "$rel" "-${GITSHA:0:7}" "sha7 in name"
-    assert_contains "$(cat "$DP_APPS_DIR/shop/compose.server.yml")" '127.0.0.1:18000:3000' "override"
 }
 test_release_uses_commit_not_worktree() {
     _app private; _gitws a=one; echo two >"$(dp_workspace)/a"; echo new >"$(dp_workspace)/untracked"

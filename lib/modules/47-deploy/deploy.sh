@@ -115,6 +115,10 @@ _dp_deploy_run() {
     echo "==> Copying $sha7 into a new release"
     env="$(dp_app_dir "$APP_NAME")/.env" had=$(dp_env_list "$env" | cut -f1)
     rel=$(dp_release_new "$ws" "$sha") || { _dp_early_fail "$sha7" "could not copy the code into $(dp_rel_dir)"; return 1; }
+    if ! dp_write_override "$rel"; then
+        reason=$DP_REASON; rm -rf -- "${rel:?}"
+        _dp_early_fail "$sha7" "$reason"; return 1
+    fi
     _dp_tell_new_env "$had" "$env"
     dp_ensure_networks || { _dp_early_fail "$sha7" "$DP_REASON"; return 1; }
     if ! dp_check_compose "$rel"; then
