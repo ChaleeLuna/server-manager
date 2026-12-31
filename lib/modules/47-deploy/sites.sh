@@ -93,3 +93,50 @@ dp_sites_sync() {
     done
     [[ -z $changed ]] || dp_app_save
 }
+
+# dp_site_change_mode <app> <service> <mode> <host> <tailscale port>  - closes the old address,
+# restarts the frontend so that its nginx knows the new mode, then opens the new address.
+# 1 + DP_REASON: Cloudflare kept the old address (the mode stays), or it does not run (mode none)
+dp_site_change_mode() {
+    local why rc; why=$(mktemp)
+    mkdir -p "$STATE_DIR"
+    (
+        if ! flock -w "${DP_MODE_LOCK_WAIT:-10}" 9; then DP_REASON="a deploy of $1 is running - try again when it is done"; false
+        else _dp_site_change "$@"; fi
+        rc=$?; printf '%s' "$DP_REASON" >"$why"; exit "$rc"
+    ) 9>>"$STATE_DIR/deploy-$1.lock"
+    rc=$?; DP_REASON=$(cat "$why"); rm -f "$why"
+    return "$rc"
+}
+
+_dp_site_change() {
+    local s=$2 old new closed port mode host ts loc path rel
+    DP_REASON=""
+    dp_app_load "$1" && old=$(dp_site_line "$s") || { DP_REASON="$1 has no frontend $s"; return 1; }
+    IFS='|' read -r _ port mode host ts loc path <<<"$old"
+    new="$s|$port|$3|$4|$5|$loc|$path" closed="$s|$port|none|||$loc|$path"
+    dp_valid_site "$new" || { DP_REASON="not a valid mode or address"; return 1; }
+    if [[ -z $(dp_current) ]]; then dp_site_set "$new"; dp_app_save; return 0; fi
+
+    dp_site_set "$closed"; dp_app_save                       # the routes are made from what is saved
+    if [[ $mode == public ]]; then
+        if [[ $s == "$APP_SERVICE" ]]; then dp_quick_stop "$1"; else dp_quick_stop "$1" "$s"; fi
+    fi
+    if ! dp_offline "$mode" "$host" "$ts"; then
+        closed=$DP_REASON
+        dp_site_set "$old"; dp_app_save; dp_online
+        DP_REASON="the old address could not be closed, so $s is still $mode: $closed"; return 1
+    fi
+
+    rel="$(dp_rel_dir)/$(dp_current)"
+    dp_site_set "$new"
+    if ! { dp_write_override "$rel" && dp_ensure_networks && dp_up "$rel" && dp_health_wait "$rel"; }; then
+        new=${DP_REASON:-docker compose up failed}
+        dp_site_set "$closed"; dp_app_save
+        dp_write_override "$rel" && dp_up "$rel"
+        DP_REASON="$s did not start again as $3, so nobody can open it now: $new"; return 1
+    fi
+    dp_app_save
+    log "deploy: $1 $s mode $mode -> $3"
+    dp_online
+}

@@ -273,4 +273,64 @@ test_remove_app_takes_all_offline() {
     assert_contains "$(cat "$T/docker.log")" "rm -f server-manager-quick-shop.admin" "its test link too"
 }
 
+# --- changing a mode ------------------------------------------------------------------------
+# _running_two <the six of _two>  - shop runs with both, Cloudflare is connected
+_running_two() {
+    _two "$@"; _prev_release; _release web=8080/ admin=8080/; _cf_ready_stub; _dns_reply ""
+    dp_health_wait() { echo "health" >>"$T/all.log"; [[ ${HEALTH:-ok} == ok ]] || { DP_REASON=broken; return 1; }; }
+}
+_saved() { sed -n 's/^APP_SITE=//p' "$DP_APPS_DIR/shop/app.conf"; }
+
+test_mode_private_to_public_order() {
+    _running_two none "" "" private "" 8444
+    assert_true ok dp_site_change_mode shop admin public admin.example.com ""
+    local off up ok put; off=$(_line "serve --https=8444 off") up=$(_line " up -d") ok=$(_line health) put=$(_line "-X PUT")
+    assert_true "off < up < healthy < route ($off $up $ok $put)" eval "(( $off < $up && $up < $ok && $ok < $put ))"
+    assert_eq "admin|8080|public|admin.example.com||18001|/" "$(_saved)" "saved"
+    assert_contains "$(_block admin "$(cat "$DP_APPS_DIR/shop/compose.server.yml")")" 'FRONTEND_ACCESS: "public"' "restarted as public"
+}
+test_mode_cloudflare_refuses_keeps_public() {
+    _running_two none "" "" public admin.example.com ""
+    _curl_reply() { echo '{"success":false,"errors":[{"message":"Invalid API Token"}]}'; }
+    assert_false refused dp_site_change_mode shop admin private "" 8444
+    assert_contains "$DP_REASON" "Invalid API Token" "the reason reaches the caller"
+    assert_contains "$(_saved)" "admin|8080|public|admin.example.com" "still public"
+    assert_not_contains "$(cat "$T/docker.log")" " up -d" "not restarted"
+    assert_not_contains "$(cat "$T/tailscale.log")" "--bg" "no private address"
+}
+test_mode_restart_fails_stays_offline() {
+    _running_two none "" "" private "" 8444; HEALTH=bad
+    assert_false fails dp_site_change_mode shop admin public admin.example.com ""
+    assert_contains "$DP_REASON" broken "why"; assert_eq "admin|8080|none|||18001|/" "$(_saved)" "nobody can open it"
+    assert_eq "" "$(cat "$T/curl.log")" "no Cloudflare call"
+    assert_contains "$(_block admin "$(cat "$DP_APPS_DIR/shop/compose.server.yml")")" 'FRONTEND_ACCESS: "none"' "closed inside too"
+}
+test_mode_leaving_public_stops_quick_link() {
+    _running_two public "" "" public "" ""
+    assert_true ok dp_site_change_mode shop admin private "" 8444
+    assert_contains "$(cat "$T/docker.log")" "rm -f server-manager-quick-shop.admin" "admin's"
+    assert_not_contains "$(cat "$T/docker.log")" $'rm -f server-manager-quick-shop\n' "not web's"
+    assert_true "before the restart" test "$(_line "rm -f server-manager-quick-shop.admin")" -lt "$(_line " up -d")"
+    assert_true ok dp_site_change_mode shop web none "" ""
+    assert_contains "$(cat "$T/docker.log")" $'rm -f server-manager-quick-shop\n' "web's"
+}
+test_mode_other_frontend_untouched() {
+    _running_two public shop.example.com "" private "" 8444; _release web=8080/api/health admin=8080/
+    dp_app_save; local before; before=$(grep -v '^APP_SITE=' "$DP_APPS_DIR/shop/app.conf")
+    assert_true ok dp_site_change_mode shop admin none "" ""
+    assert_eq "$before" "$(grep -v '^APP_SITE=' "$DP_APPS_DIR/shop/app.conf")" "web's settings"
+    assert_not_contains "$(cat "$T/curl.log")" DELETE "web's record"
+}
+test_mode_before_the_first_deploy_only_saves() {
+    _two none "" "" none "" ""
+    assert_true ok dp_site_change_mode shop admin private "" 8444
+    assert_contains "$(_saved)" "admin|8080|private||8444" "saved"; assert_eq "" "$(cat "$T/docker.log" "$T/tailscale.log")" "nothing started"
+}
+test_mode_waits_for_no_deploy() {
+    _running_two none "" "" none "" ""; DP_MODE_LOCK_WAIT=0; mkdir -p "$STATE_DIR"
+    ( flock 9; sleep 3 ) 9>"$STATE_DIR/deploy-shop.lock" & sleep 0.5
+    assert_false busy dp_site_change_mode shop admin private "" 8444
+    assert_contains "$DP_REASON" "a deploy of shop is running" "why"; wait
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"
