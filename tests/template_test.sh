@@ -12,6 +12,19 @@ test_shared_files_are_the_same() {
 test_each_template_describes_its_backend() {
     local t; for t in "$A" "$B"; do assert_true "$t" test -s "$t/backend/AGENTS.md"; done
 }
+test_multi_shares_files() {
+    local f M=/src/repository-template-multi
+    for f in .gitignore .env.example CLAUDE.md .github/workflows backend/CLAUDE.md backend/Dockerfile backend/start.sh \
+             backend/pyproject.toml backend/uv.lock backend/app/db.py backend/app/models.py backend/migrations backend/tests/test_health.py scripts/check-compose.yml; do
+        assert_eq "" "$(diff -rq "$A/$f" "$M/$f" 2>&1)" "$f"
+    done
+    for f in nginx Dockerfile .dockerignore tsconfig.json vite.config.ts src/main.tsx; do
+        assert_eq "" "$(diff -rq "$M/frontends/web/$f" "$M/frontends/admin/$f" 2>&1)" "web and admin: $f"
+    done
+    for f in .dockerignore tsconfig.json vite.config.ts src index.html; do
+        assert_eq "" "$(diff -rq "$A/frontend/$f" "$M/frontends/web/$f" 2>&1)" "as in the other templates: $f"
+    done
+}
 test_create_app_offers_both() {
     CONF_DIR=/x STATE_DIR=/x; source /src/lib/modules/47-deploy/config.sh
     assert_contains "${DP_TEMPLATES[*]}" "ChaleeLuna/web-app-template|" "fastapi"

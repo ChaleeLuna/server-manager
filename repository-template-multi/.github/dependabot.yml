@@ -1,0 +1,28 @@
+# Weekly update pull requests, one per kind. New versions wait 7 days (a bad release is
+# usually pulled by then); security updates do not wait.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ["/frontends/*"]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      frontends: { patterns: ["*"], update-types: [minor, patch] }
+  - package-ecosystem: uv
+    directory: /backend
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      backend: { patterns: ["*"], update-types: [minor, patch] }
+  - package-ecosystem: docker
+    directories: ["/frontends/*", /backend]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      images: { patterns: ["*"], update-types: [minor, patch] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }

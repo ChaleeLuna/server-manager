@@ -1,0 +1,55 @@
+# What server-manager runs. It adds the port, the networks and the project name itself:
+# no ports:, container_name: or ./folder mounts here (AGENTS.md says why).
+#
+# A service with the label server-manager.frontend is a website: the port it listens on and the
+# path that must answer after a deploy. Who can open it (public, private, none) is chosen on
+# the server: Deploy > Apps > Edit app, item Mode and hostname.
+services:
+  web:
+    build: ./frontends/web
+    labels: { server-manager.frontend: "8080/api/health" }
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+  admin:
+    build: ./frontends/admin
+    labels: { server-manager.frontend: "8080/api/health" }
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    env_file:
+      - path: .env
+        required: false
+    networks:
+      default:
+        # Not the service name: with a database, every app on the server shares a network,
+        # and "backend" there could be another project's backend.
+        aliases: [api.internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/live', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 40s
+      start_interval: 1s

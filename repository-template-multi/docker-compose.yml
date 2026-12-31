@@ -1,0 +1,43 @@
+# Development only: docker compose up --build, then
+#   web    http://localhost:5173
+#   admin  http://localhost:5174
+services:
+  web:
+    build: { context: ./frontends/web, target: dev }
+    ports: ["127.0.0.1:5173:5173"]
+    volumes:
+      - ./frontends/web/src:/app/src
+      - ./frontends/web/index.html:/app/index.html
+
+  admin:
+    build: { context: ./frontends/admin, target: dev }
+    ports: ["127.0.0.1:5174:5173"]
+    volumes:
+      - ./frontends/admin/src:/app/src
+      - ./frontends/admin/index.html:/app/index.html
+
+  backend:
+    build: { context: ./backend, target: dev }
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://app:app@db:5432/app
+      API_DOCS: "1"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./backend:/app
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: app, POSTGRES_PASSWORD: app, POSTGRES_DB: app }
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  db:
