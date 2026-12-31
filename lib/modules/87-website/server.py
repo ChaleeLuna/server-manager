@@ -34,7 +34,8 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/app.js": ("app.js", "text/javascript; charset=utf-8"),
          "/noto-sans-thai.woff2": ("noto-sans-thai.woff2", "font/woff2"),
          "/icon.svg": ("icon.svg", "image/svg+xml"),
-         "/icon-180.png": ("icon-180.png", "image/png"),
+         "/home-180.png": ("home-180.png", "image/png"),
+         "/home-512.png": ("home-512.png", "image/png"),
          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; "
        "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
