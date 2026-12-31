@@ -216,7 +216,8 @@ dp_quick_start() {
     done
     return 1
 }
-dp_quick_stop() { docker rm -f "server-manager-quick-$1" >/dev/null 2>&1; return 0; }
+# dp_quick_stop <app> [further frontend]
+dp_quick_stop() { docker rm -f "server-manager-quick-$1${2:+.$2}" >/dev/null 2>&1; return 0; }
 
 # dp_quick_list  - apps that have a quick test link running, one per line
 dp_quick_list() {

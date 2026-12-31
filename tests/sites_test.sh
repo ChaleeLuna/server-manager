@@ -173,4 +173,104 @@ test_disconnect_removes_every_record() {
     assert_eq "shop.example.com admin.example.com" "$(xargs <"$T/calls")" "both"
 }
 
+# --- deploy -----------------------------------------------------------------------------------
+# _deploy_two <the six of _two>  - shop can be deployed; its release has web and admin
+_deploy_two() {
+    _deployable shop; _two "$@"; _release web=8080/api/health admin=8080/api/health
+    dp_ts_serve_on() { tailscale serve on "$1"; }
+}
+_line() { grep -nF -- "$1" "$T/all.log" | head -n1 | cut -d: -f1; }
+
+test_health_asks_every_frontend() {
+    _two none "" "" none "" ""; _release web=8080/ admin=8080/ok; dp_sites_sync /rel
+    _docker_reply() { [[ $1 == ps ]] && printf 'web|running|Up 3 seconds\nadmin|running|Up 3 seconds\n'; return 0; }
+    _curl_reply() { [[ $* == *:18001/* ]] && printf 500 || printf 200; }
+    assert_false fails dp_health_wait /rel
+    assert_eq "admin: no answer on port 18001/ok" "$DP_BAD_SERVICE: $DP_REASON" "which one"
+    _curl_reply() { printf 200; }; assert_true "all answer" dp_health_wait /rel
+}
+test_deploy_new_frontend_stays_offline() {
+    _deployable shop; _mkapp shop none "" 8080; echo APP_LOCAL_PORT=18000 >>"$DP_APPS_DIR/shop/app.conf"
+    _release web=8080/ admin=8080/
+    assert_true ok dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "shop: new frontend admin. Nobody can open it yet" "told"
+    assert_contains "$(cat "$T/tg.log")" "Edit app" "where to choose"
+    assert_eq "" "$(cat "$T/tailscale.log" "$T/curl.log")" "no address made"
+    assert_contains "$(cat "$DP_APPS_DIR/shop/app.conf")" "APP_SITE=admin|8080|none|||18001|/" "saved"
+}
+test_deploy_new_frontend_told_after_a_failed_try() {
+    _deployable shop; _two none "" "" none "" ""; _prev_release
+    _docker_reply() { case "$*" in *"version --short"*) echo 2.29.1 ;; *"config --services"*) printf 'web\nadmin\n' ;;
+        *1111111*"config --format json"*) echo '{"services":{"web":{"labels":{"server-manager.frontend":"8080/"}}}}' ;;
+        *"config --format json"*) echo '{"services":{"web":{"labels":{"server-manager.frontend":"8080/"}},"admin":{"labels":{"server-manager.frontend":"8080/"}}}}' ;; esac; return 0; }
+    assert_true ok dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" "new frontend admin" "not in the version before, saved by the failed deploy"
+    : >"$T/tg.log"; assert_true again dp_deploy shop
+}
+test_deploy_gone_frontend_goes_offline_after_health() {
+    _deploy_two private "" 8443 private "" 8444; _prev_release; _release web=8080/
+    assert_true ok dp_deploy shop
+    assert_true "after the new version runs" test "$(_line "serve --https=8444 off")" -gt "$(_line " up -d")"
+    assert_not_contains "$(cat "$DP_APPS_DIR/shop/app.conf")" APP_SITE "line gone"
+}
+test_deploy_gone_frontend_is_kept_when_cloudflare_refuses() {
+    _deploy_two none "" "" public admin.example.com ""; _prev_release; _release web=8080/; _cf_ready_stub
+    _curl_reply() { echo '{"success":false,"errors":[{"message":"Invalid API Token"}]}'; }
+    dp_deploy shop
+    assert_contains "$(cat "$DP_APPS_DIR/shop/app.conf")" "APP_SITE=admin|8080|public|admin.example.com" "the next deploy tries again"
+    assert_contains "$(cat "$T/tg.log")" "Invalid API Token" "told"
+}
+test_deploy_failed_keeps_gone_frontend() {
+    _deploy_two private "" 8443 private "" 8444; _prev_release; _release web=8080/
+    dp_health_wait() { [[ $1 == *1111111 ]] && return 0; DP_REASON=broken; return 1; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$DP_APPS_DIR/shop/app.conf")" "APP_SITE=admin|8080|private||8444" "line"
+    assert_not_contains "$(cat "$T/tailscale.log")" off "address"
+}
+test_deploy_reads_mode_under_lock() {
+    _deploy_two private "" 8443 private "" 8444
+    _dp_locked() { shift; sed -i 's/^APP_SITE=.*/APP_SITE=admin|8080|none|||18001|\//' "$DP_APPS_DIR/shop/app.conf"; ( "$@" ); }
+    assert_true ok dp_deploy shop
+    assert_contains "$(_block admin "$(cat "$DP_APPS_DIR/shop/compose.server.yml")")" 'FRONTEND_ACCESS: "none"' "the mode chosen meanwhile"
+    assert_not_contains "$(cat "$T/tailscale.log")" "on 8444" "not online"
+}
+test_deploy_message_lists_addresses() {
+    _tailscale_reply() { [[ $1 == status ]] && echo '{"Self":{"DNSName":"srv.ts.net."}}'; return 0; }
+    _deploy_two public shop.example.com "" private "" 8444; _cf_ready_stub; _dns_reply t1.cfargotunnel.com
+    assert_true ok dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" $'Deploy OK: shop abcdef1 (main)\nweb public https://shop.example.com\nadmin private https://srv.ts.net:8444' "both"
+    assert_contains "$(cat "$DP_HISTORY")" $'\tOK\thttps://shop.example.com' "history: the main one"
+    assert_contains "$(cat "$T/tailscale.log")" "on 8444" "admin online"
+    : >"$T/tg.log"; rm -rf "$DP_SRV/shop"; _deployable shop
+    assert_true ok dp_deploy shop; assert_eq "✅ Deploy OK: shop abcdef1 (main) - https://srv.ts.net:8443" "$(cat "$T/tg.log")" "one frontend: as before"
+}
+test_deploy_online_failure_names_the_frontend() {
+    _deploy_two none "" "" private "" 8444; dp_ts_serve_on() { DP_REASON="no https"; return 1; }
+    assert_false fails dp_deploy shop
+    assert_contains "$(cat "$T/tg.log")" $':8444\nBut going online FAILED: admin: no https' "on its own line"
+}
+test_online_tries_all() {
+    _two private "" 8443 private "" 8444
+    dp_ts_serve_on() { echo "$1" >>"$T/calls"; [[ $1 != 8443 ]] || { DP_REASON="no https"; return 1; }; }
+    assert_false fails dp_online
+    assert_eq "8443 8444" "$(xargs <"$T/calls")" "both tried"; assert_eq "web: no https" "$DP_REASON" "which"
+}
+test_rollback_older_release_without_admin() {
+    _two private "" 8443 private "" 8444; _release web=8080/
+    mkdir -p "$DP_SRV/shop/releases/20260101-000000-1111111" "$DP_SRV/shop/releases/20260102-000000-2222222"
+    dp_set_current "$DP_SRV/shop/releases/20260102-000000-2222222"
+    _docker_reply() { case "$*" in ps*) echo 'web|running|Up 3 seconds' ;; *"config --services"*) echo web ;; *"config --format json"*) echo "$REL_JSON" ;; esac; return 0; }
+    _curl_reply() { printf 200; }
+    assert_true ok dp_rollback shop 20260101-000000-1111111
+    assert_not_contains "$(cat "$T/curl.log")" 18001 "admin not asked"
+    assert_contains "$(cat "$DP_APPS_DIR/shop/app.conf")" "APP_SITE=admin|8080|private||8444" "kept for the way back"
+}
+test_remove_app_takes_all_offline() {
+    _two public shop.example.com "" private "" 8444; dp_runner_remove() { :; }
+    dp_offline() { echo "offline $*" >>"$T/calls"; }
+    ANSWERS=yes; dp_remove_app shop
+    assert_eq $'offline public shop.example.com \noffline private  8444' "$(cat "$T/calls")" "both"
+    assert_contains "$(cat "$T/docker.log")" "rm -f server-manager-quick-shop.admin" "its test link too"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

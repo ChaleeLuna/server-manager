@@ -39,7 +39,7 @@ dp_app_dir() { printf '%s/%s' "$DP_APPS_DIR" "$1"; }
 dp_app_defaults() {
     APP_REPO="" APP_BRANCH=main APP_COMPOSE=docker-compose.prod.yml APP_SERVICE="" APP_PORT=""
     APP_MODE=none APP_HOST="" APP_TS_PORT="" APP_LOCAL_PORT="" APP_HEALTH_PATH=/ APP_DB=""
-    APP_SITES=()                                # further frontends, see sites.sh
+    APP_SITES=() DP_SITES_HERE="" DP_SITES_LABELLED=""       # further frontends, see sites.sh
 }
 
 # dp_app_load <app>  - APP_NAME + APP_* from app.conf; only known keys with good values

@@ -97,8 +97,40 @@ _dp_tell_new_env() {
     if [[ -n $empty ]]; then dp_notify warn "$text"; else dp_notify ok "$text"; fi
 }
 
+# _dp_sites_new <previous release or "">  - further frontends the running version just got
+# and nobody chose a mode for: said once, when they first run
+_dp_sites_new() {
+    local s before=""
+    [[ -n $DP_SITES_LABELLED ]] || return 0
+    [[ -z $1 ]] || before=$(_dp_rel_json "$1" | jq -r '.services // {} | to_entries[] | select(.value.labels["server-manager.frontend"]?) | .key' 2>/dev/null | xargs)
+    for s in $DP_SITES_HERE; do
+        [[ $s != "$APP_SERVICE" && $(dp_site_line "$s" | cut -d'|' -f3) == none ]] || continue
+        if [[ -n $1 ]]; then [[ " $before " != *" $s "* ]]; else [[ " $DP_SITES_NEW " == *" $s "* ]]; fi && echo "$s"
+    done
+    return 0
+}
+
+# _dp_sites_after  - the new version runs: takes frontends that left the repo offline. What
+# Cloudflare refused stays saved, so the next deploy tries again
+_dp_sites_after() {
+    local s line mode host ts
+    for s in $DP_SITES_GONE; do
+        line=$(dp_site_line "$s") || continue
+        IFS='|' read -r _ _ mode host ts _ <<<"$line"
+        echo "==> Frontend $s is no longer in the repo: taking it offline"
+        dp_quick_stop "$APP_NAME" "$s"
+        dp_site_del "$s"; dp_app_save
+        if ! dp_offline "$mode" "$host" "$ts"; then
+            dp_site_set "$line"; dp_app_save
+            echo "    not finished: $DP_REASON"
+            dp_notify warn "$APP_NAME: frontend $s left the repo, but its address $host was not removed: $DP_REASON. The next deploy tries again."
+        fi
+    done
+}
+
 _dp_deploy_run() {
-    local env had prev ws sha sha7=- rel prevrel prev7 reason logs msg url out rc
+    local env had prev ws sha sha7=- rel prevrel prev7 reason logs msg url out rc new
+    dp_app_load "$APP_NAME" || { echo "$APP_NAME was removed"; return 1; }       # it may have changed while waiting
     prev=$(dp_current)
     echo "==> Deploy $APP_NAME ($APP_REPO, branch $APP_BRANCH)"
     dp_compose_version_ok || { _dp_early_fail - "$DP_REASON"; return 1; }
@@ -151,16 +183,23 @@ _dp_deploy_run() {
     if (( rc == 0 )) && dp_health_wait "$rel"; then
         dp_set_current "$rel"
         dp_trim_releases "$prev"
-        url=$(dp_url)
-        dp_history "$sha7" OK "$url"
+        _dp_sites_after
+        new=$(_dp_sites_new "${prev:+$(dp_rel_dir)/$prev}" | paste -sd, - | sed 's/,/, /g')
+        url=$(dp_urls_text)
+        dp_history "$sha7" OK "$(dp_url)"
+        if [[ -n $new ]]; then
+            msg="$APP_NAME: new frontend $new. Nobody can open it yet: choose public or private in Deploy > Apps > Edit app, item Mode and hostname."
+            echo "==> $msg"; dp_notify warn "$msg"
+        fi
         if dp_online; then
-            echo "==> OK: $url"
-            dp_notify ok "Deploy OK: $APP_NAME $sha7 ($APP_BRANCH) - $url"
+            echo "==> OK: ${url# - }"
+            dp_notify ok "Deploy OK: $APP_NAME $sha7 ($APP_BRANCH)$url"
             log "deploy: $APP_NAME $sha7 OK"
             return 0
         fi
         echo "==> Running, but going online FAILED: $DP_REASON"
-        dp_notify fail "Deploy OK: $APP_NAME $sha7 ($APP_BRANCH) - $url - but going online FAILED: $DP_REASON"
+        msg=" - but"; (( ${#APP_SITES[@]} == 0 )) || msg=$'\nBut'
+        dp_notify fail "Deploy OK: $APP_NAME $sha7 ($APP_BRANCH)$url$msg going online FAILED: $DP_REASON"
         log "FAIL deploy: $APP_NAME $sha7 online: $DP_REASON"
         return 1
     fi
@@ -174,8 +213,7 @@ _dp_deploy_run() {
     if [[ -n $prev ]]; then
         prevrel="$(dp_rel_dir)/$prev" prev7=$(dp_rel_sha "$prev")
         echo "==> Rolling back to $prev7"
-        dp_write_override "$prevrel"
-        if dp_build "$prevrel" && dp_up "$prevrel" && dp_health_wait "$prevrel"; then
+        if dp_write_override "$prevrel" && dp_build "$prevrel" && dp_up "$prevrel" && dp_health_wait "$prevrel"; then
             msg="Deploy FAILED: $APP_NAME $sha7 - $reason - rolled back to $prev7"
             dp_history "$sha7" ROLLED-BACK "$reason"
         else
@@ -208,11 +246,15 @@ dp_rollback() {
 
 _dp_rollback_run() {
     local name=$1 rel prev sha7
+    dp_app_load "$APP_NAME" || { echo "$APP_NAME was removed"; return 1; }
     rel="$(dp_rel_dir)/$name" sha7=$(dp_rel_sha "$name") prev=$(dp_current)
     echo "==> Rolling $APP_NAME back to $sha7"
-    dp_write_override "$rel"
-    if dp_build "$rel" && dp_up "$rel" && dp_health_wait "$rel"; then
+    if dp_write_override "$rel" && dp_build "$rel" && dp_up "$rel" && dp_health_wait "$rel"; then
         dp_set_current "$rel"
+        if (( ${#APP_SITES[@]} )) && ! dp_online; then     # an older version may use other ports
+            echo "==> Running, but going online FAILED: $DP_REASON"
+            dp_notify warn "Rollback of $APP_NAME: going online FAILED: $DP_REASON"
+        fi
         dp_history "$sha7" ROLLBACK "$(dp_url)"
         dp_notify ok "Rollback OK: $APP_NAME to $sha7"
         log "deploy: $APP_NAME rolled back to $sha7"

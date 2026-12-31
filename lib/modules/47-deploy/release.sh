@@ -106,14 +106,19 @@ dp_up() {
     return 0
 }
 
+# dp_http_ok  - every frontend of the release answers; else DP_REASON + DP_BAD_SERVICE
 dp_http_ok() {
-    local code
-    code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:$APP_LOCAL_PORT$APP_HEALTH_PATH" 2>/dev/null)
-    [[ $code =~ ^[0-9]{3}$ ]] && (( code >= 200 && code < 500 ))
+    local code s loc path
+    while IFS='|' read -r s _ _ _ _ loc path; do
+        _dp_here "$s" || continue
+        code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:$loc$path" 2>/dev/null </dev/null)
+        [[ $code =~ ^[0-9]{3}$ ]] && (( code >= 200 && code < 500 )) && continue
+        DP_REASON="no answer on port $loc$path" DP_BAD_SERVICE=$s; return 1
+    done < <(dp_site_list)
 }
 
 # dp_health_wait <release>  - every container running (healthy when it has a check)
-# or done with exit 0, then the app's port answers; DP_WAIT seconds in all.
+# or done with exit 0, then the port of each frontend answers; DP_WAIT seconds in all.
 # 1 + DP_REASON (+ DP_BAD_SERVICE) otherwise.
 dp_health_wait() {
     local end=$(( SECONDS + DP_WAIT )) lines s state status code ready slow
@@ -137,10 +142,9 @@ dp_health_wait() {
             fi
         done <<<"$lines"
         if [[ -n $ready ]] && ! _dp_restarted; then return 1; fi
-        if [[ -n $ready ]] && dp_http_ok; then return 0; fi
+        if [[ -n $ready ]] && dp_http_ok; then DP_REASON="" DP_BAD_SERVICE=""; return 0; fi
         if (( SECONDS >= end )); then
-            if [[ -n $ready ]]; then DP_REASON="no answer on port $APP_LOCAL_PORT$APP_HEALTH_PATH"; DP_BAD_SERVICE=$APP_SERVICE
-            else DP_REASON="not ready after $DP_WAIT s"; DP_BAD_SERVICE=$slow; fi
+            if [[ -z $ready ]]; then DP_REASON="not ready after $DP_WAIT s"; DP_BAD_SERVICE=$slow; fi
             return 1
         fi
         sleep "${DP_POLL:-3}"; (( DP_POLL )) || sleep 0.1

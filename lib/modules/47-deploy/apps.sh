@@ -285,23 +285,27 @@ Leave empty to remove it here only; then delete the offline runner on GitHub.") 
 }
 
 dp_remove_app() {
-    local app=$1 cur vols="" mode host ts db
+    local app=$1 cur vols="" s mode host ts db sites=() addr
     dp_app_load "$app" || return 1
+    addr="Its address ($(dp_url)) stops working."
+    (( ${#APP_SITES[@]} == 0 )) || addr="These addresses stop working:"$'\n'"$(dp_urls)"
     ui_yesno "Remove app" "Remove $app? Its containers, releases, runner and settings are deleted.
-Its address ($(dp_url)) stops working." || return 1
-    mode=$APP_MODE host=$APP_HOST ts=$APP_TS_PORT db=$APP_DB
+$addr" || return 1
+    mapfile -t sites < <(dp_site_list); db=$APP_DB
     cur=$(dp_current)
     if [[ -n $cur ]]; then
         ui_yesno "Remove app" "Also delete the app's Docker volumes (its stored data)?" && vols=-v
         dp_compose "$(dp_rel_dir)/$cur" down $vols >/dev/null 2>&1
     fi
     dp_quick_stop "$app"
+    for s in "${APP_SITES[@]}"; do dp_quick_stop "$app" "${s%%|*}"; done
     dp_runner_remove "$app"
     rm -rf -- "${DP_APPS_DIR:?}/${app:?}" "${DP_SRV:?}/${app:?}" "${DP_ERRORS:?}/${app:?}"
-    if ! dp_offline "$mode" "$host" "$ts"; then
-        ui_msg "Remove app" "Some parts are left in Cloudflare: DNS record $host and its route.
+    for s in "${sites[@]}"; do
+        IFS='|' read -r _ _ mode host ts _ <<<"$s"
+        dp_offline "$mode" "$host" "$ts" || ui_msg "Remove app" "Some parts are left in Cloudflare: DNS record $host and its route.
 Remove them in the Cloudflare dashboard. ($DP_REASON)"
-    fi
+    done
     if [[ -n $db ]] && ui_yesno "Remove app" "Also delete database $db and its user?
 Back it up first: Database > Backup now. The default is to keep it."; then
         db_drop_db "$db"; db_drop_user "$db"

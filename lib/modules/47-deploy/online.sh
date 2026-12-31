@@ -4,8 +4,19 @@
 #  tailnet (Tailscale), take it off again, and its address
 # =============================================================================
 
-# dp_online  - for the loaded app; 1 + DP_REASON on error
+# dp_online  - every frontend of the loaded app; tries them all, 1 + DP_REASON on error
 dp_online() {
+    local s why bad=""
+    (( ${#APP_SITES[@]} )) || { _dp_online_one; return; }
+    for s in $(dp_site_list | cut -d'|' -f1); do
+        why=$( dp_site_use "$s"; _dp_online_one >/dev/null || printf '%s' "$DP_REASON" )
+        [[ -z $why ]] || bad+="${bad:+; }$s: $why"
+    done
+    DP_REASON=$bad
+    [[ -z $bad ]]
+}
+
+_dp_online_one() {
     DP_REASON=""
     case $APP_MODE in
         public)
@@ -34,7 +45,7 @@ dp_offline() {
     return $rc
 }
 
-# dp_url  - where the loaded app can be opened
+# dp_url  - where the loaded app (its main frontend) can be opened
 dp_url() {
     case $APP_MODE in
         public)  if dp_cf_ready && [[ -n $APP_HOST ]]; then echo "https://$APP_HOST"
@@ -43,3 +54,12 @@ dp_url() {
         *)       echo "http://127.0.0.1:$APP_LOCAL_PORT (this server only)" ;;
     esac
 }
+
+# dp_urls  - "<service> <mode> <address>" of every frontend
+dp_urls() {
+    local s
+    for s in $(dp_site_list | cut -d'|' -f1); do ( dp_site_use "$s"; echo "$s $APP_MODE $(dp_url)" ); done
+}
+
+# dp_urls_text  - for the end of a message: " - <address>", or a line per frontend
+dp_urls_text() { if (( ${#APP_SITES[@]} )); then printf '\n%s' "$(dp_urls)"; else printf ' - %s' "$(dp_url)"; fi; }

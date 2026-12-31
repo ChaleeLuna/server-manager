@@ -18,7 +18,7 @@ dk_owner() {
     local a
     if a=$(_dk_app_of "$2"); then echo "Deploy: $a"
     elif [[ $1 == "$DB_CT" ]]; then echo "Database"
-    elif [[ $1 == "$DP_CFD_CT" ]] || { [[ $1 == server-manager-quick-* ]] && [[ -f $DP_APPS_DIR/${1#server-manager-quick-}/app.conf ]]; }; then
+    elif [[ $1 == "$DP_CFD_CT" ]] || { [[ $1 == server-manager-quick-* ]] && [[ -f $DP_APPS_DIR/$(sed "s/^server-manager-quick-//; s/[.].*//" <<<"$1")/app.conf ]]; }; then
         echo "Cloudflare"
     else echo "$2"; fi
 }
