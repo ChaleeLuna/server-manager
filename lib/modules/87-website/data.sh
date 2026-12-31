@@ -119,7 +119,7 @@ wb_t_docker() {
 }
 
 wb_t_apps() {
-    local st cts a apps hist
+    local st cts a apps hist sites
     st=$(docker_state); cts=$(dp_containers)
     apps=$(for a in $(dp_list_apps); do
                ( dp_app_load "$a" || exit
@@ -127,8 +127,14 @@ wb_t_apps() {
                      "$(dp_app_state "$st" "$cts")" "$(dp_rel_sha "$(dp_current)")" \
                      "$(awk -F'\t' -v a="$a" '$2 == a {l = $1 "\t" $4} END {print l}' "$DP_HISTORY" 2>/dev/null)" )
            done | _wb_rows name mode url repo branch state sha last_at last_result)
+    # only for apps with several frontends; mode and url above are those of the main one
+    sites=$(for a in $(dp_list_apps); do
+                ( dp_app_load "$a" && (( ${#APP_SITES[@]} )) && dp_urls | awk -v a="$a" '{m = $2; s = $1; sub(/^[^ ]+ [^ ]+ /, ""); print a "\t" s "\t" m "\t" $0}' )
+            done | _wb_rows app service mode url)
     hist=$(tail -n 50 "$DP_HISTORY" 2>/dev/null | wb_mask | _wb_rows at app sha result text)
-    jq -n --arg docker "$st" --argjson apps "$apps" --argjson history "${hist:-[]}" '$ARGS.named | .history |= reverse'
+    jq -n --arg docker "$st" --argjson apps "$apps" --argjson history "${hist:-[]}" --argjson sites "${sites:-[]}" '
+        $ARGS.named | .history |= reverse | del(.sites)
+        | .apps |= map(. as $a | [$sites[] | select(.app == $a.name) | del(.app)] as $s | if $s == [] then . else . + {sites: $s} end)'
 }
 
 wb_t_dockerdisk() {

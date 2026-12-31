@@ -425,4 +425,41 @@ test_reachable_checks_every_address() {
     _curl_reply() { return 0; }; assert_true "both answer" dp_reachable
 }
 
+# --- status, website, backup, help --------------------------------------------------------------
+# _cts <service:state ...>  - containers of shop
+_cts() { local x; for x in "$@"; do printf 'sm-shop-%s-1|%s|false|1|false||unless-stopped|sm-shop|%s|img\n' "${x%:*}" "${x#*:}" "${x%:*}"; done; }
+
+test_status_lists_frontends() {
+    _tailnet; _running_two public shop.example.com "" private "" 8444; _dns_reply ""
+    local t; t=$(dp_status_text shop)
+    assert_contains "$t" $'Address    : web public https://shop.example.com\n             admin private https://srv.ts.net:8444\nRepo ' "both"
+    assert_eq "web public, admin private" "$(dp_modes)" "short form"; assert_contains "$(dp_app_line shop)" "web public, admin private · " "in lists"
+    _mkapp blog none "" 3000; dp_app_load blog; assert_eq none "$(dp_modes)" "one frontend: as before"
+}
+test_state_down_when_admin_missing() {
+    docker_stopped_on_purpose() { return 1; }; al_ct_down() { [[ $1 != running ]]; }
+    _running_two none "" "" none "" ""; dp_write_override /rel
+    assert_eq up "$(dp_app_state ready "$(_cts web:running admin:running)")" "both run"
+    assert_eq down "$(dp_app_state ready "$(_cts web:running)")" "admin has no container"
+    assert_eq down "$(dp_app_state ready "$(_cts web:running admin:exited)")" "admin crashed"
+    _release web=8080/; dp_write_override /rel
+    assert_eq up "$(dp_app_state ready "$(_cts web:running)")" "not in the running version"
+}
+test_website_data_has_frontends() {
+    _tailnet; _two public shop.example.com "" private "" 8444; _cf_ready_stub; _mkapp blog none "" 3000
+    source /src/lib/modules/87-website/data.sh; wb_mask() { cat; }; docker_state() { echo ready; }
+    local o; o=$(wb_t_apps)
+    assert_eq '[{"service":"web","mode":"public","url":"https://shop.example.com"},{"service":"admin","mode":"private","url":"https://srv.ts.net:8444"}]' "$(jq -c '.apps[] | select(.name == "shop").sites' <<<"$o")" "both"
+    assert_eq "null none" "$(jq -r '.apps[] | select(.name == "blog") | "\(.sites) \(.mode)"' <<<"$o")" "one frontend: as before"
+}
+test_backup_todo_sees_private_frontend() {
+    source /src/lib/modules/48-backup/restore.sh; _two public shop.example.com "" private "" 8444
+    assert_contains "$(sb_todo_text "")" "Tailscale > Log in" "needed for admin"
+}
+test_help_explains_frontends() {
+    local h; h=$(dp_help_text)
+    assert_contains "$h" "SEVERAL FRONTENDS IN ONE APP" "section"; assert_contains "$h" "/api/internal/" "internal routes"
+    assert_contains "$h" "web-app-template-multi" "template"
+}
+
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

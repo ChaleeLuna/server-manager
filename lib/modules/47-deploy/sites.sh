@@ -67,6 +67,10 @@ dp_rel_labelled() {
     _dp_rel_json "$1" | jq -r '.services // {} | to_entries[] | select(.value.labels["server-manager.frontend"]?) | .key' 2>/dev/null
 }
 
+# dp_running_sites  - the labelled frontends of the version that runs, read from the tool's own
+# override file (written for that version; quicker than asking docker compose)
+dp_running_sites() { awk '/^  [^ ]/ {s = $1; sub(/:$/, "", s)} /FRONTEND_ACCESS:/ {print s}' "$(dp_app_dir "$APP_NAME")/compose.server.yml" 2>/dev/null; }
+
 # dp_labelled  - the loaded app is one whose repo says which services are frontends
 dp_labelled() { (( ${#APP_SITES[@]} )) || { [[ -n $(dp_current) ]] && [[ -n $(dp_rel_labelled "$(dp_rel_dir)/$(dp_current)") ]]; }; }
 

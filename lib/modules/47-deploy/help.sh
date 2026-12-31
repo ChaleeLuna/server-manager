@@ -24,7 +24,8 @@ HOW A DEPLOY WORKS
 
 A NEW PROJECT IN ONE GO
   Apps > Create app makes a private GitHub repo from a
-  template (React + FastAPI or React + Node.js), its database,
+  template (React + FastAPI, React + Node.js, or several React
+  sites + FastAPI), its database,
   runner and first deploy, and puts a Hello World page online.
   Then git clone it on your computer and go on from there.
   Ready first: PostgreSQL (Database menu) if you want one, and
@@ -44,12 +45,28 @@ ADDING A REPO THAT EXISTS
 STARTING FROM THE TEMPLATE
   The same by hand:
   1. GitHub: New repository, Repository template:
-     web-app-template or web-app-template-node. Name it with
+     web-app-template, web-app-template-node or
+     web-app-template-multi. Name it with
      small letters, digits and - (e.g. shop): the name is also
      the app's name.
   2. Here: Apps > Add app, item From template.
   3. Push to main.
   AGENTS.md in the repo tells an AI how to work on it.
+
+SEVERAL FRONTENDS IN ONE APP
+  The template web-app-template-multi has the sites web and
+  admin and one backend. Each site is public, private or none
+  by itself: Apps > Edit app, item Mode and hostname. The site
+  restarts then, and cannot be opened for a moment.
+  - A site added to the repo later stays closed until you
+    choose its mode there. Telegram tells you.
+  - A site removed from the repo goes offline by itself. The
+    main one (web) must stay.
+  - One push deploys all of them. If one does not work, all go
+    back to the version before.
+  - Backend addresses under /api/internal/ answer only through
+    a private site. That is no login: whoever can open the
+    private site can use them.
 
 WHAT TO PUT IN ANOTHER REPO
   - docker-compose.prod.yml (another name can be set per app).

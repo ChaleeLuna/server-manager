@@ -40,7 +40,7 @@ dp_app_line() {
     local last
     ( dp_app_load "$1" || exit
       last=$(awk -F'\t' -v a="$1" '$2 == a {r = $4; d = substr($1, 1, 16)} END {if (r != "") print r, d; else print "-"}' "$DP_HISTORY" 2>/dev/null)
-      echo "$APP_MODE · $(dp_runner_state "$1") · last: ${last:--}" )
+      echo "$(dp_modes) · $(dp_runner_state "$1") · last: ${last:--}" )
 }
 
 # dp_pick_app <title> [text]  - tagged picker, prints the app name

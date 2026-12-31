@@ -16,9 +16,10 @@ dp_containers() {
 dp_app_state() {
     [[ $1 == ready || $1 == nocompose ]] || { echo unknown; return; }
     [[ -n $(dp_current) ]] || { echo new; return; }
-    local n s re code oom health pol proj svc _img main="" bad="" st=up
+    local n s re code oom health pol proj svc _img main="" bad="" st=up seen=" "
     while IFS='|' read -r n s re code oom health pol proj svc _img; do
         [[ $proj == "sm-$APP_NAME" ]] || continue
+        seen+="$svc "
         if [[ -z $APP_SERVICE || $svc == "$APP_SERVICE" ]]; then
             if [[ $s == running ]]; then main=up
             elif [[ -z $main ]]; then docker_stopped_on_purpose "$n" && main=stopped; fi
@@ -27,6 +28,7 @@ dp_app_state() {
         [[ $health == unhealthy ]] && st=unhealthy
         [[ $health == starting && $st == up ]] && st=starting
     done <<<"$2"
+    for svc in $(dp_running_sites); do [[ $seen == *" $svc "* ]] || bad=1; done
     if [[ $main == stopped ]]; then echo stopped
     elif [[ -n $bad || -z $main ]]; then echo down
     else echo "$st"; fi
@@ -59,7 +61,8 @@ dp_status_text() {
         new)            echo "             Push to $APP_BRANCH to deploy it" ;;
         unknown)        echo "             Docker is not running, see: Docker" ;;
     esac
-    echo "Address    : $(dp_url)"
+    if (( ${#APP_SITES[@]} )); then dp_urls | sed '1s/^/Address    : /; 1!s/^/             /'
+    else echo "Address    : $(dp_url)"; fi
     echo "Repo       : $APP_REPO ($APP_BRANCH)"
     [[ $st == new ]] || echo "Version    : $(dp_rel_sha "$(dp_current)")"
     IFS=$'\t' read -r at res why < <(_dp_last_deploy "$1")
@@ -88,7 +91,7 @@ dp_list_menu() {
             st=$( dp_app_load "$a" && dp_app_state "$ds" "$cts" )
             case $st in up) up=$(( up + 1 )) ;; down|unhealthy) bad=$(( bad + 1 )) ;; esac
             IFS=$'\t' read -r at res _ < <(_dp_last_deploy "$a") || at="" res=""
-            printf -v line '%-16s %-13s %s' "$a" "$(dp_state_text "$st")" "$( dp_app_load "$a" && echo "$APP_MODE" )${at:+ · ${at:0:16} $res}"
+            printf -v line '%-16s %-13s %s' "$a" "$(dp_state_text "$st")" "$( dp_app_load "$a" && dp_modes )${at:+ · ${at:0:16} $res}"
             items+=("$a" "$line")
         done
         c=$(UI_NOTAGS=1 ui_menu "$t" "$(( ${#items[@]} / 2 )) app(s), $up online$( (( bad )) && echo ", $bad with a PROBLEM"). Choose one for details." "${items[@]}" @again "Refresh - look again") || return

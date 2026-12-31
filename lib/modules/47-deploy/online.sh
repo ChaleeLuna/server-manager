@@ -63,3 +63,9 @@ dp_urls() {
 
 # dp_urls_text  - for the end of a message: " - <address>", or a line per frontend
 dp_urls_text() { if (( ${#APP_SITES[@]} )); then printf '\n%s' "$(dp_urls)"; else printf ' - %s' "$(dp_url)"; fi; }
+
+# dp_modes  - the loaded app's mode for a list; with several frontends each one's
+dp_modes() {
+    if (( ${#APP_SITES[@]} )); then dp_site_list | awk -F'|' '{printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $3}'; echo
+    else echo "$APP_MODE"; fi
+}

@@ -374,7 +374,7 @@ sb_todo_text() {
     local results=$1 a private="" apps=()
     for a in $(dp_list_apps 2>/dev/null); do
         apps+=("$a")
-        grep -qx 'APP_MODE=private' "$DP_APPS_DIR/$a/app.conf" 2>/dev/null && private=1
+        grep -qE '^(APP_MODE=private$|APP_SITE=[^|]*\|[^|]*\|private\|)' "$DP_APPS_DIR/$a/app.conf" 2>/dev/null && private=1
     done
     {
         echo "Still to do by hand:"
