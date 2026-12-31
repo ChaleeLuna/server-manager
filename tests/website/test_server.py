@@ -1,5 +1,5 @@
 """Tests for the website's web process. Runs as root in the test container."""
-import re, json, os, socket, subprocess, sys, tempfile, threading, time, unittest
+import re, json, os, socket, struct, subprocess, sys, tempfile, threading, time, unittest, zlib
 from datetime import datetime, timedelta
 from http.client import HTTPConnection
 
@@ -456,6 +456,16 @@ class HttpTest(unittest.TestCase):
             self.assertIn(ref, s.FILES)
         for var in ("--font:", "--mono:"):
             self.assertTrue(css.split(var)[1].startswith('"Noto Sans Thai",'), var)
+
+    def test_home_screen_icon_is_a_whole_picture(self):
+        web = os.path.join(os.path.dirname(os.path.abspath(s.__file__)), "web")
+        for size in (180, 512):
+            with open(os.path.join(web, f"home-{size}.png"), "rb") as h:
+                b = h.read()
+            self.assertEqual(struct.unpack(">IIBB", b[16:26]), (size, size, 8, 2))       # RGB: iOS shows see-through as black
+            rows = zlib.decompress(b[b.index(b"IDAT") + 4:-16])                          # one IDAT, rows without a filter
+            corners = [rows[y * (size * 3 + 1) + 1 + x * 3:][:3] for y in (0, size - 1) for x in (0, size - 1)]
+            self.assertNotIn(b"\xff\xff\xff", corners)
 
     def test_real_page_is_complete(self):
         web = os.path.join(os.path.dirname(os.path.abspath(s.__file__)), "web")
