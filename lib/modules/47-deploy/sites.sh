@@ -56,8 +56,9 @@ dp_site_use() {
 }
 
 # dp_site_alias <service>  - its name in the tunnel's network (not after dp_site_use). An app
-# name holds no dot, so this is never the name of another app
-dp_site_alias() { if [[ $1 == "$APP_SERVICE" ]]; then echo "app-$APP_NAME"; else echo "app-$APP_NAME.$1"; fi; }
+# name holds no dot, so this is never the name of another app. Without .internal, a site called
+# "blog" would be app-shop.blog: when its container is away, Docker would ask the internet for it
+dp_site_alias() { if [[ $1 == "$APP_SERVICE" ]]; then echo "app-$APP_NAME"; else echo "app-$APP_NAME.$1.internal"; fi; }
 
 # _dp_rel_json <release>  - the repo's compose file as JSON; nothing when it has an error
 _dp_rel_json() { docker compose --project-directory "$1" -f "$1/$APP_COMPOSE" config --format json 2>/dev/null; }
@@ -80,7 +81,7 @@ dp_labelled() { (( ${#APP_SITES[@]} )) || { [[ -n $(dp_current) ]] && [[ -n $(dp
 # DP_SITES_NEW = just added, DP_SITES_GONE = saved but not in the release (nothing is removed
 # here). 1 + DP_REASON on a bad label
 dp_sites_sync() {
-    local json=${2-} s label line mode host ts loc rest changed=""
+    local json=${2-} s label line loc
     DP_REASON="" DP_SITES_HERE=$APP_SERVICE DP_SITES_LABELLED="" DP_SITES_NEW="" DP_SITES_GONE=""
     (( $# > 1 )) || json=$(_dp_rel_json "$1")
     [[ -n $json ]] || return 0
@@ -94,16 +95,23 @@ dp_sites_sync() {
         fi
         DP_SITES_LABELLED+=" $s"
         [[ $s == "$APP_SERVICE" ]] || DP_SITES_HERE+=" $s"
-        if line=$(dp_site_line "$s"); then IFS='|' read -r _ _ mode host ts loc _ <<<"$line"
-        else mode=none host="" ts="" loc=""; DP_SITES_NEW+="${DP_SITES_NEW:+ }$s"; line=""; fi
-        [[ -n $loc ]] || loc=$(dp_free_port 18000)
-        rest="$s|${label%%/*}|$mode|$host|$ts|$loc|/${label#*/}"
-        [[ $rest == "$line" ]] || { dp_site_set "$rest"; changed=1; }
+        line=$(dp_site_line "$s") || DP_SITES_NEW+="${DP_SITES_NEW:+ }$s"
+        loc=$(cut -d'|' -f6 <<<"$line"); [[ -n $loc ]] || loc=$(dp_free_port 18000)
+        [[ $line == "$s|${label%%/*}|"*"|$loc|/${label#*/}" ]] ||
+            dp_app_edit _dp_site_label "$s" "${label%%/*}" "/${label#*/}" "$loc" || { DP_REASON="could not save the settings of $s"; return 1; }
     done < <(jq -r '.services // {} | to_entries[] | select(.value.labels["server-manager.frontend"]?) | [.key, .value.labels["server-manager.frontend"]] | @tsv' <<<"$json" 2>/dev/null)
     for line in "${APP_SITES[@]}"; do
         s=${line%%|*}; [[ " $DP_SITES_HERE " == *" $s "* ]] || DP_SITES_GONE+="${DP_SITES_GONE:+ }$s"
     done
-    [[ -z $changed ]] || dp_app_save
+    return 0
+}
+
+# _dp_site_label <service> <port> <health path> <local port>  - what the label says; a frontend
+# not known yet gets mode none
+_dp_site_label() {
+    local line mode=none host="" ts=""
+    line=$(dp_site_line "$1") && IFS='|' read -r _ _ mode host ts _ <<<"$line"
+    dp_site_set "$1|$2|$mode|$host|$ts|$4|$3"
 }
 
 # dp_site_change_mode <app> <service> <mode> <host> <tailscale port>  - closes the old address,
@@ -128,27 +136,30 @@ _dp_site_change() {
     IFS='|' read -r _ port mode host ts loc path <<<"$old"
     new="$s|$port|$3|$4|$5|$loc|$path" closed="$s|$port|none|||$loc|$path"
     dp_valid_site "$new" || { DP_REASON="not a valid mode or address"; return 1; }
-    if [[ -z $(dp_current) ]]; then dp_site_set "$new"; dp_app_save; return 0; fi
+    if [[ -z $(dp_current) ]]; then dp_app_edit dp_site_set "$new"; return; fi
 
-    dp_site_set "$closed"; dp_app_save                       # the routes are made from what is saved
+    # a build that failed may have left images of a version that was never deployed
+    rel="$(dp_rel_dir)/$(dp_current)"
+    dp_build "$rel" || { DP_REASON="the running version could not be built again, so $s is still $mode"; return 1; }
+
+    dp_app_edit dp_site_set "$closed" || { DP_REASON="could not save the settings"; return 1; }   # the routes are made from them
     if [[ $mode == public ]]; then
         if [[ $s == "$APP_SERVICE" ]]; then dp_quick_stop "$1"; else dp_quick_stop "$1" "$s"; fi
     fi
     if ! dp_offline "$mode" "$host" "$ts"; then
         closed=$DP_REASON
-        dp_site_set "$old"; dp_app_save; dp_online
+        dp_app_edit dp_site_set "$old"; dp_online
         DP_REASON="the old address could not be closed, so $s is still $mode: $closed"; return 1
     fi
 
-    rel="$(dp_rel_dir)/$(dp_current)"
-    dp_site_set "$new"
+    dp_site_set "$new"                                      # saved when it runs
     if ! { dp_write_override "$rel" && dp_ensure_networks && dp_up "$rel" && dp_health_wait "$rel"; }; then
         new=${DP_REASON:-docker compose up failed}
-        dp_site_set "$closed"; dp_app_save
+        dp_app_edit dp_site_set "$closed"
         dp_write_override "$rel" && dp_up "$rel"
         DP_REASON="$s did not start again as $3, so nobody can open it now: $new"; return 1
     fi
-    dp_app_save
+    dp_app_edit dp_site_set "$(dp_site_line "$s")" || { DP_REASON="could not save the settings"; return 1; }
     log "deploy: $1 $s mode $mode -> $3"
     dp_online
 }

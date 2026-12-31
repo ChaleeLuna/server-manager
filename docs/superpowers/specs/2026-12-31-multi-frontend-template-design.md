@@ -76,12 +76,14 @@ docker-compose.prod.yml   services: web, admin, backend
 - A frontend that left the repo goes offline (DNS, route or Tailscale port) after the new
   version is healthy, not before. The main frontend must stay.
 - The override gives each frontend its port on 127.0.0.1, its mode, and, when public, the
-  tunnel network. `web` keeps the alias `app-<app>`; the others get `app-<app>.<service>` (an app
-  name cannot hold a dot, so this can never be another app's name).
+  tunnel network. `web` keeps the alias `app-<app>`; the others get
+  `app-<app>.<service>.internal` (an app name cannot hold a dot, so this is never another app's name;
+  `.internal` keeps Docker from asking public DNS for it).
 - The health check asks every frontend. Rollback uses the labels of the older release.
 
 ### Changing a mode
-1. Take the old address offline, a quick test link too. If Cloudflare refuses, stop: the
+1. Build the running release again (a failed build may have left newer images). Take the old
+   address offline, a quick test link too. If Cloudflare refuses, stop: the
    frontend keeps its old mode.
 2. Save, write the override, restart the running release and check it.
 3. Only then put the new address online. If step 2 fails it stays offline, and says so.

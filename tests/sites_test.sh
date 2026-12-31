@@ -51,7 +51,7 @@ test_site_use() {
 }
 test_site_alias() {
     _two none "" "" none "" ""
-    assert_eq "app-shop app-shop.admin" "$(dp_site_alias web) $(dp_site_alias admin)" "names"
+    assert_eq "app-shop app-shop.admin.internal" "$(dp_site_alias web) $(dp_site_alias admin)" "names"
 }
 test_free_port_sees_sites() {
     _two private "" 8443 private "" 8444
@@ -103,7 +103,7 @@ test_override_two_frontends() {
 test_override_public_site_alias() {
     _two none "" "" public admin.example.com ""; _release web=8080/ admin=8080/
     local y; y=$(_override)
-    assert_contains "$(_block admin "$y")" "aliases: [app-shop.admin]" "alias"
+    assert_contains "$(_block admin "$y")" "aliases: [app-shop.admin.internal]" "alias"
     assert_not_contains "$(_block web "$y")" server-manager-web "web is none"
     assert_contains "$(_block web "$y")" 'FRONTEND_ACCESS: "none"' "none is said"
     assert_contains "$y" $'networks:\n  server-manager-web:\n    external: true' "network"
@@ -164,7 +164,7 @@ test_sync_refuses_bad_label() {
 test_ingress_lists_public_sites() {
     _two public shop.example.com "" public admin.example.com ""
     dp_site_set 'docs|8080|private||8443|18002|/'; dp_site_set 'old|8080|none|||18003|/'; dp_app_save
-    assert_eq "shop.example.com>http://app-shop:8080 admin.example.com>http://app-shop.admin:8080" \
+    assert_eq "shop.example.com>http://app-shop:8080 admin.example.com>http://app-shop.admin.internal:8080" \
         "$(dp_cf_ingress_json | jq -r '.config.ingress[] | select(.hostname) | "\(.hostname)>\(.service)"' | xargs)" "routes"
 }
 test_disconnect_removes_every_record() {
@@ -409,7 +409,7 @@ test_quick_link_picks_public_frontend() {
     _docker_reply() { [[ $1 == logs ]] && echo "https://blue-cat-12.trycloudflare.com"; return 0; }
     ANSWERS=$'quick\nshop'; dp_cf_menu
     assert_contains "$(cat "$T/docker.log")" "--name server-manager-quick-shop.admin" "own container"
-    assert_contains "$(cat "$T/docker.log")" "--url http://app-shop.admin:8080" "the public one, not asked"
+    assert_contains "$(cat "$T/docker.log")" "--url http://app-shop.admin.internal:8080" "the public one, not asked"
 }
 test_quick_link_refuses_private() {
     _two private "" 8443 none "" ""; ANSWERS=$'quick\nshop'; dp_cf_menu
@@ -460,6 +460,44 @@ test_help_explains_frontends() {
     local h; h=$(dp_help_text)
     assert_contains "$h" "SEVERAL FRONTENDS IN ONE APP" "section"; assert_contains "$h" "/api/internal/" "internal routes"
     assert_contains "$h" "web-app-template-multi" "template"
+}
+
+# --- found by the review: settings changed meanwhile, code that was never deployed -----------------
+test_edit_menu_keeps_a_mode_changed_meanwhile() {
+    _running_two none "" "" public admin.example.com ""; dp_deploy() { :; }
+    # while the branch question is open, another session makes admin private and links a database
+    _dp_edit_branch() { sed -i 's/^APP_SITE=.*/APP_SITE=admin|8080|private||8444|18001|\//; s/^APP_DB=.*//' "$DP_APPS_DIR/shop/app.conf"; echo APP_DB=shop >>"$DP_APPS_DIR/shop/app.conf"; echo dev; }
+    ANSWERS=$'branch\nno'; dp_edit_app shop >"$T/out"
+    assert_eq "admin|8080|private||8444|18001|/" "$(_saved)" "still private"
+    dp_app_load shop; assert_eq "dev shop" "$APP_BRANCH $APP_DB" "the branch is changed, nothing else"
+}
+test_edit_database_keeps_a_mode_changed_meanwhile() {
+    _running_two none "" "" public admin.example.com ""
+    _dp_link_db() { sed -i 's/^APP_SITE=.*/APP_SITE=admin|8080|private||8444|18001|\//' "$DP_APPS_DIR/shop/app.conf"; APP_DB=shop; }
+    ANSWERS=$'db\nno'; dp_edit_app shop >"$T/out"
+    assert_eq "admin|8080|private||8444|18001|/" "$(_saved)" "still private"; dp_app_load shop; assert_eq shop "$APP_DB" "database"
+}
+test_deploy_keeps_settings_changed_during_the_build() {
+    _deploy_two none "" "" none "" ""; _prev_release; _release web=8080/
+    dp_build() { sed -i 's/^APP_BRANCH=.*//' "$DP_APPS_DIR/shop/app.conf"; printf 'APP_BRANCH=dev\nAPP_DB=shop\n' >>"$DP_APPS_DIR/shop/app.conf"; }
+    assert_true ok dp_deploy shop; dp_app_load shop
+    assert_eq "dev shop 0" "$APP_BRANCH $APP_DB ${#APP_SITES[@]}" "kept, and admin is gone"
+}
+test_mode_change_keeps_settings_changed_meanwhile() {
+    _running_two none "" "" private "" 8444
+    dp_health_wait() { echo APP_DB=shop >>"$DP_APPS_DIR/shop/app.conf"; }
+    assert_true ok dp_site_change_mode shop admin none "" ""; dp_app_load shop
+    assert_eq "shop admin|8080|none|||18001|/" "$APP_DB ${APP_SITES[*]}" "both"
+}
+test_mode_change_builds_the_running_version() {      # a failed build may have left newer images behind
+    _running_two none "" "" private "" 8444; dp_build() { echo "build $1" >>"$T/all.log"; [[ ${BUILD:-ok} == ok ]]; }
+    assert_true ok dp_site_change_mode shop admin public admin.example.com ""
+    assert_contains "$(grep '^build' "$T/all.log")" 1111111 "the version that runs"
+    assert_true "before anything is closed" test "$(_line "build ")" -lt "$(_line "serve --https=8444 off")"
+    BUILD=bad; : >"$T/all.log"
+    assert_false "stops" dp_site_change_mode shop admin none "" ""
+    assert_contains "$DP_REASON" "could not be built" "why"; assert_contains "$(_saved)" "public|admin.example.com" "mode kept"
+    assert_eq "" "$(grep -E ' up -d|PUT|DELETE' "$T/all.log")" "nothing touched"
 }
 
 [[ ${BASH_SOURCE[0]} == "$0" ]] && run_tests "${1:-}"

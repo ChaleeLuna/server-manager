@@ -119,9 +119,9 @@ _dp_sites_after() {
         IFS='|' read -r _ _ mode host ts _ <<<"$line"
         echo "==> Frontend $s is no longer in the repo: taking it offline"
         dp_quick_stop "$APP_NAME" "$s"
-        dp_site_del "$s"; dp_app_save
+        dp_app_edit dp_site_del "$s"
         if ! dp_offline "$mode" "$host" "$ts"; then
-            dp_site_set "$line"; dp_app_save
+            dp_app_edit dp_site_set "$line"
             echo "    not finished: $DP_REASON"
             dp_notify warn "$APP_NAME: frontend $s left the repo, but its address $host was not removed: $DP_REASON. The next deploy tries again."
         fi

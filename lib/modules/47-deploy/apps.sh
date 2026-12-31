@@ -286,11 +286,11 @@ Change it there and push."
         case $c in
             branch)
                 v=$(_dp_edit_branch) || continue
-                APP_BRANCH=$v; dp_app_save; _dp_after_change ;;
+                dp_app_edit dp_app_set APP_BRANCH "$v"; _dp_after_change ;;
             service)
                 v=$(dp_current); DP_ITEMS=() DP_SRC=""
                 _dp_ask_service "Service" "${v:+$(dp_rel_dir)/$v}" || continue
-                dp_app_save
+                dp_app_edit dp_app_set APP_SERVICE "$APP_SERVICE" APP_PORT "$APP_PORT"
                 dp_online || ui_msg "Online" "Could not update the address: $DP_REASON"
                 _dp_after_change ;;
             mode)
@@ -303,7 +303,7 @@ Change it there and push."
                 fi
                 om=$APP_MODE oh=$APP_HOST ot=$APP_TS_PORT
                 _dp_ask_mode || continue
-                dp_app_save
+                dp_app_edit dp_app_set APP_MODE "$APP_MODE" APP_HOST "$APP_HOST" APP_TS_PORT "$APP_TS_PORT"
                 dp_offline "$om" "$oh" "$ot" || ui_msg "Online" "The old address was not fully removed: $DP_REASON"
                 dp_app_load "$app"
                 dp_online || ui_msg "Online" "Could not put $app online: $DP_REASON"
@@ -312,11 +312,11 @@ Change it there and push."
             health)
                 v=$(_dp_choose "Health path" "Path the health check opens, e.g. / or /health" "$APP_HEALTH_PATH" dp_valid_path "Start with / and use plain URL characters." \
                     / "the start page" /health "" /healthz "" /api/health "used by the templates") || continue
-                APP_HEALTH_PATH=$v; dp_app_save ;;
+                dp_app_edit dp_app_set APP_HEALTH_PATH "$v" ;;
             env)      dp_env_menu "$app" ;;
             db)
                 if [[ -n $APP_DB ]]; then ui_msg "Database" "$app already uses database $APP_DB."; continue; fi
-                _dp_link_db && dp_app_save && _dp_after_change ;;
+                _dp_link_db && dp_app_edit dp_app_set APP_DB "$APP_DB" && _dp_after_change ;;
             runner)
                 v=$(UI_NOTAGS=1 ui_menu "Runner" "Runner for $APP_REPO: $(dp_runner_state "$app")" \
                     install "Install - paste a new registration token" \

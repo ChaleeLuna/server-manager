@@ -386,6 +386,7 @@ _deployable() {
     _git_reply() { case "$*" in *"rev-parse HEAD"*) echo abcdef1234567;; *"archive --format=tar"*) command tar -C "$DEPLOY_WS" -cf - .;; *"branch -r --contains"*) echo '  origin/main';; esac; return 0; }
     _docker_reply() { case "$*" in *"version --short"*) echo 2.29.1;; *"config --services"*) echo web;;
         *"config --format json"*) echo '{"services":{"web":{}}}';; esac; return 0; }
+    getent() { return 1; }                 # tests of other files may have made the runner user
     HEALTH=ok
     dp_health_wait() { [[ $HEALTH == ok ]] || { DP_REASON="service web exited (code 1)"; DP_BAD_SERVICE=web; return 1; }; }
     dp_ts_serve_on() { :; }

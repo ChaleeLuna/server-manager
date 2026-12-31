@@ -81,6 +81,18 @@ dp_app_save() {
     chmod 600 "$d/app.conf"
 }
 
+# dp_app_edit <function> <args...>  - changes a saved app: reads its settings again, runs the
+# function on them and saves, so that what another menu or a deploy saved meanwhile stays. The
+# function then also runs on the loaded settings
+dp_app_edit() {
+    mkdir -p "$STATE_DIR"
+    ( flock -w 10 8 && dp_app_load "$APP_NAME" && "$@" && dp_app_save ) 8>>"$STATE_DIR/settings-$APP_NAME.lock" || return 1
+    "$@"
+}
+
+# dp_app_set <key> <value> [<key> <value>]...  - for dp_app_edit
+dp_app_set() { while (( $# > 1 )); do printf -v "$1" '%s' "$2"; shift 2; done; }
+
 dp_list_apps() {
     local f
     for f in "$DP_APPS_DIR"/*/app.conf; do
