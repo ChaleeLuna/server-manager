@@ -1,11 +1,11 @@
-# Checks both templates here; their own workflows only run in repos made from it
+# Checks the templates here; their own workflows only run in repos made from it
 name: template
 on:
   pull_request:
-    paths: ["repository-template/**", "repository-template-node/**", ".github/workflows/template.yml"]
+    paths: ["repository-template/**", "repository-template-node/**", "repository-template-multi/**", "tests/template_no_backend.sh", ".github/workflows/template.yml"]
   push:
     branches: [main]
-    paths: ["repository-template/**", "repository-template-node/**", ".github/workflows/template.yml"]
+    paths: ["repository-template/**", "repository-template-node/**", "repository-template-multi/**", "tests/template_no_backend.sh", ".github/workflows/template.yml"]
   schedule:
     - cron: "47 2 * * 1"
   workflow_dispatch:
@@ -18,9 +18,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        template: [repository-template, repository-template-node]
+        template: [repository-template, repository-template-node, repository-template-multi]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: ${{ matrix.template }}/scripts/check.sh
+      - if: matrix.template == 'repository-template-multi'
+        run: tests/template_no_backend.sh
