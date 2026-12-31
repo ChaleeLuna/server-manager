@@ -4,7 +4,7 @@
 # =============================================================================
 
 APP="server-manager"
-VERSION="1.17.2"
+VERSION="1.18.0"
 LOG_FILE="/var/log/server-manager.log"
 STATE_DIR="/var/lib/server-manager"
 TOOL_OLD_DIRS="$STATE_DIR/old-tool-dirs"   # where the tool was before Updates > Folders
