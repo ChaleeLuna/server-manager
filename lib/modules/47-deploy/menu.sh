@@ -70,7 +70,7 @@ dp_apps_menu() {
             create "Create app - new GitHub repo, database, first deploy, online" \
             add    "Add app - a GitHub repo that already exists" \
             env    "Edit .env - add, change or delete variables of an app" \
-            edit   "Edit app - branch, mode, address, database, runner" \
+            edit   "Edit app - branch, mode, address, database, limits, runner" \
             remove "Remove app - stop it and delete its settings") || return
         case $c in
             list)   dp_list_menu ;;

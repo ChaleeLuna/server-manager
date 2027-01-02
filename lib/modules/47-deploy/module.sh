@@ -10,6 +10,7 @@
 #  apps.sh       add / edit / remove apps              status.sh   list, state of an app
 #  pick.sh       lists to choose from (repo, branch, service, port, domain)
 #  sites.sh      several frontends in one app          env.sh      variables in .env
+#  limits.sh     CPU and RAM limits per service
 #  menu.sh       menus                                 help.sh     help
 # =============================================================================
 source_module_files "$(dirname "${BASH_SOURCE[0]}")"

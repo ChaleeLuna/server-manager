@@ -60,6 +60,28 @@ check "web did not notice"                    is $WEB /api/health 200
 check "admin becomes private again"           show change admin private "" 8443
 check "its internal routes are open"          is $ADMIN /api/internal/hello 200
 
+# CPU and RAM limits; admin's own limit in the repo uses compose's other form
+hc()    { docker inspect -f '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}}' "sm-$APP-$1-1"; }
+born()  { docker inspect -f '{{.Id}} {{.State.StartedAt}}' "sm-$APP-$1-1"; }
+limit() { dp_limit_change $APP "$@" >"$E2E/deploy.out" 2>&1 || { echo "$DP_REASON"; return 1; }; }
+before=$(born backend)
+check "limit the backend"                     limit backend 256m 0.5
+check "it counts"                             test "$(hc backend)" = "268435456 268435456 500000000"
+check "without a restart"                     test "$(born backend)" = "$before"
+check "change only the RAM"                   limit backend 512m 0.5
+check "take the limit away"                   limit backend "" ""
+check "RAM is the server's size"              test "$(hc backend | cut -d' ' -f1)" = "$(( $(ram_kb) * 1024 ))"
+check "still no restart"                      test "$(born backend)" = "$before"
+check "limit it again"                        limit backend 256m 0.5
+check "limit admin"                           limit admin 64m 1
+sed -i 's/^  admin:$/&\n    deploy: { resources: { limits: { memory: 300m, cpus: "0.75" } } }/' "$WS/docker-compose.prod.yml"; commit "limit in the repo"
+check "deploy with a limit in the repo too"   show deploy
+check "the backend's limit stayed"            test "$(hc backend)" = "268435456 268435456 500000000"
+check "the server's limit wins"               test "$(hc admin)" = "67108864 67108864 1000000000"
+check "without it the repo's counts"          limit admin "" ""
+check "at once"                               test "$(hc admin)" = "314572800 629145600 750000000"
+check "what is used now is read"              test "$(dp_app_load $APP; dp_app_use | awk -F'|' '$2 > 0' | wc -l)" -ge 3
+
 # a third site, made as AGENTS.md says
 cp -R "$WS/frontends/web" "$WS/frontends/docs"
 awk '/^  web:/ {p = 1} /^  admin:/ {p = 0} p' "$WS/docker-compose.prod.yml" | sed 's/^  web:/  docs:/; s#frontends/web#frontends/docs#' >"$E2E/docs.yml"

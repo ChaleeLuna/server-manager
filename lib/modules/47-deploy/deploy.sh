@@ -65,6 +65,20 @@ _dp_locked() {
     ) 9>"$STATE_DIR/deploy-$app.lock"
 }
 
+# dp_change_locked <app> <function> <args...>  - a change from the menu, under the same lock: it
+# does not wait for a deploy. 1 + DP_REASON (the function runs in a subshell)
+dp_change_locked() {
+    local app=$1 why rc; shift
+    why=$(mktemp); mkdir -p "$STATE_DIR"
+    (
+        if ! flock -w "${DP_MODE_LOCK_WAIT:-10}" 9; then DP_REASON="a deploy of $app is running - try again when it is done"; false
+        else "$@"; fi
+        rc=$?; printf '%s' "$DP_REASON" >"$why"; exit "$rc"
+    ) 9>>"$STATE_DIR/deploy-$app.lock"
+    rc=$?; DP_REASON=$(cat "$why"); rm -f "$why"
+    return "$rc"
+}
+
 # dp_deploy <app>  - 0 only when the new version runs, answers and is online
 dp_deploy() {
     local app=${1:-} rc

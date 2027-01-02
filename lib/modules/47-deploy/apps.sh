@@ -275,6 +275,7 @@ runner: $(dp_runner_state "$app")" \
             health   "Health path - now: $APP_HEALTH_PATH" \
             env      "Edit .env - app settings and secrets, kept on this server" \
             db       "Database - ${APP_DB:-none}; make one and add DATABASE_URL" \
+            limits   "CPU and RAM limits - how much each service may use" \
             runner   "Runner - install, reinstall or remove the runner" \
             workflow "Show workflow - the file to put in the repo") || return 0
         if [[ -n $labelled && ( $c == service || $c == health ) ]]; then
@@ -314,6 +315,7 @@ Change it there and push."
                     / "the start page" /health "" /healthz "" /api/health "used by the templates") || continue
                 dp_app_edit dp_app_set APP_HEALTH_PATH "$v" ;;
             env)      dp_env_menu "$app" ;;
+            limits)   dp_limits_menu "$app" ;;
             db)
                 if [[ -n $APP_DB ]]; then ui_msg "Database" "$app already uses database $APP_DB."; continue; fi
                 _dp_link_db && dp_app_edit dp_app_set APP_DB "$APP_DB" && _dp_after_change ;;

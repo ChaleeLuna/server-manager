@@ -68,6 +68,17 @@ SEVERAL FRONTENDS IN ONE APP
     a private site. That is no login: whoever can open the
     private site can use them.
 
+CPU AND RAM LIMITS
+  Apps > Edit app, item CPU and RAM limits, shows what each
+  service uses and may use. A limit keeps one app from taking
+  the whole server down.
+  - It counts at once, without a restart, and stays after every
+    deploy and rollback. It wins over a limit in the repo.
+  - A service that needs more RAM than its limit is stopped by
+    the system; Telegram tells you. Leave room above normal use.
+  - Over the CPU limit it only gets slower.
+  - Not limited: builds, and PostgreSQL (all apps share it).
+
 WHAT TO PUT IN ANOTHER REPO
   - docker-compose.prod.yml (another name can be set per app).
   - .github/workflows/deploy.yml - get it from:

@@ -41,6 +41,7 @@ dp_app_defaults() {
     APP_REPO="" APP_BRANCH=main APP_COMPOSE=docker-compose.prod.yml APP_SERVICE="" APP_PORT=""
     APP_MODE=none APP_HOST="" APP_TS_PORT="" APP_LOCAL_PORT="" APP_HEALTH_PATH=/ APP_DB=""
     APP_SITES=() DP_SITES_HERE="" DP_SITES_LABELLED=""       # further frontends, see sites.sh
+    APP_LIMITS=()                                            # see limits.sh
 }
 
 # dp_app_load <app>  - APP_NAME + APP_* from app.conf; only known keys with good values
@@ -50,7 +51,7 @@ dp_app_load() {
     dp_app_defaults
     local f; f="$(dp_app_dir "$1")/app.conf"
     [[ -f $f ]] || return 1
-    local k v ok sites=()
+    local k v ok sites=() limits=()
     while IFS='=' read -r k v; do
         case $k in
             APP_REPO)        dp_valid_repo "$v" ;;
@@ -63,11 +64,13 @@ dp_app_load() {
             APP_HEALTH_PATH) dp_valid_path "$v" ;;
             APP_DB)          db_valid_name "$v" ;;
             APP_SITE)        sites+=("$v"); false ;;
+            APP_LIMIT)       limits+=("$v"); false ;;
             *)               false ;;
         esac && ok=1 || ok=""
         [[ -n $ok ]] && printf -v "$k" '%s' "$v"
     done <"$f"
     for v in "${sites[@]}"; do dp_site_line "${v%%|*}" >/dev/null || dp_site_set "$v"; done
+    for v in "${limits[@]}"; do _dp_limit_load "$v"; done
     return 0
 }
 
@@ -77,7 +80,8 @@ dp_app_save() {
     ( umask 077
       { echo "# server-manager app settings: $APP_NAME"
         for k in "${APP_KEYS[@]}"; do printf '%s=%s\n' "$k" "${!k}"; done
-        for k in "${APP_SITES[@]}"; do printf 'APP_SITE=%s\n' "$k"; done; } >"$d/app.conf" )
+        for k in "${APP_SITES[@]}"; do printf 'APP_SITE=%s\n' "$k"; done
+        for k in "${APP_LIMITS[@]}"; do printf 'APP_LIMIT=%s\n' "$k"; done; } >"$d/app.conf" )
     chmod 600 "$d/app.conf"
 }
 

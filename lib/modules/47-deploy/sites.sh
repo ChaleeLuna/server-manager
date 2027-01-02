@@ -117,17 +117,7 @@ _dp_site_label() {
 # dp_site_change_mode <app> <service> <mode> <host> <tailscale port>  - closes the old address,
 # restarts the frontend so that its nginx knows the new mode, then opens the new address.
 # 1 + DP_REASON: Cloudflare kept the old address (the mode stays), or it does not run (mode none)
-dp_site_change_mode() {
-    local why rc; why=$(mktemp)
-    mkdir -p "$STATE_DIR"
-    (
-        if ! flock -w "${DP_MODE_LOCK_WAIT:-10}" 9; then DP_REASON="a deploy of $1 is running - try again when it is done"; false
-        else _dp_site_change "$@"; fi
-        rc=$?; printf '%s' "$DP_REASON" >"$why"; exit "$rc"
-    ) 9>>"$STATE_DIR/deploy-$1.lock"
-    rc=$?; DP_REASON=$(cat "$why"); rm -f "$why"
-    return "$rc"
-}
+dp_site_change_mode() { dp_change_locked "$1" _dp_site_change "$@"; }
 
 _dp_site_change() {
     local s=$2 old new closed port mode host ts loc path rel

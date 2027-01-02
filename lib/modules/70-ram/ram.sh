@@ -186,5 +186,7 @@ docker_limits() {
     run docker update --memory "$size" --memory-swap "$size" "$c" || return
     ui_msg "Docker" "$c is limited to $size.
 Note: this lasts until the container is re-created. To keep it, put
-mem_limit: $size  in docker-compose.yml (or --memory on docker run)."
+mem_limit: $size  in docker-compose.yml (or --memory on docker run).
+For an app of the Deploy menu use instead:
+Deploy > Apps > Edit app > CPU and RAM limits"
 }

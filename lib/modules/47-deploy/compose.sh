@@ -9,7 +9,7 @@
 # (space-separated) use network_mode, so they get no networks (compose refuses both).
 # Frontends are the services in DP_SITES_HERE (dp_sites_sync); not set: the main one
 dp_override_text() {
-    local s nets=() n nonet mode loc port
+    local s nets=() n nonet mode loc port limit
     for s in "$@"; do
         _dp_here "$s" && [[ $(dp_site_line "$s" | cut -d'|' -f3) == public ]] && { nets+=("$DP_WEB_NET"); break; }
     done
@@ -20,13 +20,15 @@ dp_override_text() {
         nonet=""; [[ " ${DP_NONET:-} " == *" $s "* ]] && nonet=1
         mode="" loc="" port=""
         _dp_here "$s" && IFS='|' read -r _ port mode _ _ loc _ < <(dp_site_line "$s")
-        [[ -n $mode || ( -n $APP_DB && -z $nonet ) ]] || continue
+        limit=$(dp_limit_yaml "$s")
+        [[ -n $mode || -n $limit || ( -n $APP_DB && -z $nonet ) ]] || continue
         echo "  $s:"
         if [[ -n $mode ]]; then
             echo "    ports: !override [\"127.0.0.1:$loc:$port\"]"
             # the template's nginx opens /api/internal only for "private"
             [[ " ${DP_SITES_LABELLED:-} " == *" $s "* ]] && echo "    environment: { FRONTEND_ACCESS: \"$mode\" }"
         fi
+        [[ -z $limit ]] || printf '%s\n' "$limit"
         if [[ -z $nonet ]] && [[ $mode == public || -n $APP_DB ]]; then
             echo "    networks:"
             echo "      default: {}"
